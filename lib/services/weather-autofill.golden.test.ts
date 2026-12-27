@@ -17,6 +17,7 @@ import {
   formatWeatherSummary,
   geocodeLocation,
   hpaToInHg,
+  isDuplicateWeatherSummary,
   previousDaySameHourKey,
   safeDelta,
   suggestWeatherTypes,
@@ -182,6 +183,17 @@ async function run() {
       geoOk.data[0].latitude === 39.74 &&
       geoOk.data[0].longitude === -104.98,
   )
+
+  // 7. Duplicate summary detection avoids repeating auto-filled readings twice on a card
+  const fSummary = formatWeatherSummary(snap, 'F')
+  const cSummary = formatWeatherSummary(snap, 'C')
+  check('exact °F summary is recognized as duplicate of metrics', isDuplicateWeatherSummary(fSummary, snap))
+  check('exact °F summary with surrounding whitespace is recognized as duplicate', isDuplicateWeatherSummary(`  ${fSummary}\n`, snap))
+  check('exact °C summary is recognized as duplicate of metrics', isDuplicateWeatherSummary(cSummary, snap))
+  check('custom user note is never hidden as duplicate', !isDuplicateWeatherSummary('Ears popped right before the storm rolled in', snap))
+  check('summary plus user note is never hidden as duplicate', !isDuplicateWeatherSummary(`${fSummary} — headache started at noon`, snap))
+  check('missing metrics never hides description', !isDuplicateWeatherSummary(fSummary, undefined))
+  check('blank description returns false cleanly', !isDuplicateWeatherSummary('   ', snap))
 
   console.log(`\nResult: ${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)

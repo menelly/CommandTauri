@@ -34,9 +34,10 @@ import { loadWeatherAutoFillPrefs, saveWeatherAutoFillPrefs } from '@/lib/weathe
 
 interface WeatherAutoFillCardProps {
   onUseSnapshot: (snapshot: WeatherSnapshot, unit: TemperatureUnit) => void
+  onUnitChange?: (unit: TemperatureUnit) => void
 }
 
-export function WeatherAutoFillCard({ onUseSnapshot }: WeatherAutoFillCardProps) {
+export function WeatherAutoFillCard({ onUseSnapshot, onUnitChange }: WeatherAutoFillCardProps) {
   const [prefs, setPrefs] = useState<WeatherAutoFillPrefs>(() => loadWeatherAutoFillPrefs())
   const [locationInput, setLocationInput] = useState(prefs.locationQuery)
   const [candidates, setCandidates] = useState<WeatherLocation[]>([])
@@ -73,6 +74,7 @@ export function WeatherAutoFillCard({ onUseSnapshot }: WeatherAutoFillCardProps)
 
   const handleUnitChange = (unit: TemperatureUnit) => {
     updatePrefs({ ...prefs, unit })
+    onUnitChange?.(unit)
   }
 
   const handleLookupLocation = async () => {

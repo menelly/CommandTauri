@@ -32,6 +32,7 @@ import { Cloud, TreePine } from 'lucide-react'
 import type { WeatherData, AllergenData } from './weather-types'
 import { WEATHER_ICONS, getWeatherColor, getSeverityColor, impactDisplay } from './weather-constants'
 import { formatWeatherSummary } from '@/lib/weather/open-meteo'
+import { loadWeatherAutoFillPrefs } from '@/lib/weather/prefs'
 
 /** Stored content can be `{ entries: [...] }`, a JSON string, a single object, or an array
  *  (older saves double-encoded it). Always hand back an array of entries. */
@@ -134,7 +135,7 @@ export function WeatherHistory() {
               </p>
               {entry.metrics && (
                 <p className="text-xs text-muted-foreground truncate">
-                  {formatWeatherSummary(entry.metrics)}
+                  {formatWeatherSummary(entry.metrics, loadWeatherAutoFillPrefs().unit)}
                 </p>
               )}
             </div>
