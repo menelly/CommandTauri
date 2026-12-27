@@ -42,6 +42,7 @@ import {
   RELATIONSHIP_OPTIONS,
   COMMON_PATHWAYS,
   normalizeGeneSymbol,
+  parseVariantPaste,
   labelFor,
   validateVariantDraft,
   formatEvidenceSummary,
@@ -74,6 +75,7 @@ export default function GeneticsPage() {
   const [familyVariants, setFamilyVariants] = useState<GeneticVariantEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
+  const [prefilledFromSearch, setPrefilledFromSearch] = useState(false)
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false)
@@ -136,10 +138,12 @@ export default function GeneticsPage() {
   }, [])
 
   const openNew = (targetScope: VariantScope) => {
+    const pasted = parseVariantPaste(searchQuery)
     setEditing(null)
     setScope(targetScope)
-    setGene("")
-    setVariantText("")
+    setGene(pasted.gene)
+    setVariantText(pasted.variantText)
+    setPrefilledFromSearch(Boolean(searchQuery.trim()))
     setZygosity("unknown")
     setVafPct("")
     setParentOfOrigin("unknown")
@@ -164,6 +168,7 @@ export default function GeneticsPage() {
   }
 
   const openEdit = (entry: GeneticVariantEntry) => {
+    setPrefilledFromSearch(false)
     setEditing(entry)
     setScope(entry.scope)
     setGene(entry.gene)
@@ -257,6 +262,10 @@ export default function GeneticsPage() {
       ])
       setModalOpen(false)
       setEditing(null)
+      if (prefilledFromSearch && !editing) {
+        setSearchQuery("")
+      }
+      setPrefilledFromSearch(false)
       await loadAll()
       toast({
         title: editing ? "Variant updated" : "Variant saved",
@@ -303,6 +312,7 @@ export default function GeneticsPage() {
     return list.filter(v =>
       v.gene.toLowerCase().includes(q) ||
       (v.variantText && v.variantText.toLowerCase().includes(q)) ||
+      `${v.gene} ${v.variantText || ""}`.toLowerCase().includes(q) ||
       (v.sourceOrPlatform && v.sourceOrPlatform.toLowerCase().includes(q)) ||
       (v.pathways || []).some(p => p.toLowerCase().includes(q)) ||
       (v.associatedSymptoms || []).some(s => s.toLowerCase().includes(q)) ||
@@ -448,15 +458,15 @@ export default function GeneticsPage() {
           </CardContent>
         </Card>
 
-        {/* Search + Add */}
+        {/* Search / Paste + Add */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex-1 min-w-[200px]">
-            <Label htmlFor="variants-search" className="sr-only">Filter variants</Label>
+            <Label htmlFor="variants-search" className="sr-only">Search saved variants or paste a variant to add</Label>
             <Input
               id="variants-search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by gene, variant, pathway, symptom, or source..."
+              placeholder="Search saved variants, or paste a gene / variant to add..."
             />
           </div>
           <Button onClick={() => openNew(activeTab)}>

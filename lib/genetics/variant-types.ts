@@ -214,6 +214,122 @@ export function normalizeGeneSymbol(raw: string): string {
   return raw.trim().replace(/\s+/g, '').toUpperCase()
 }
 
+export interface ParsedVariantPaste {
+  gene: string
+  variantText: string
+}
+
+const ACCESSION_CORE = '(?:(?:NM|NR|NP|NC|NG|XM|XR|XP|LRG)_[A-Za-z0-9.]+|ENS[TPG]\\d+(?:\\.\\d+)?)'
+const ACCESSION_ONLY_RE = new RegExp(`^${ACCESSION_CORE}$`, 'i')
+const ACCESSION_PREFIX_RE = new RegExp(`^(${ACCESSION_CORE})(?::\\s*(.+))?$`, 'i')
+const CLINVAR_PAREN_RE = new RegExp(`^(${ACCESSION_CORE})\\(\\s*([A-Za-z][A-Za-z0-9-]{1,19})\\s*\\)\\s*:\\s*(.+)$`, 'i')
+const GENE_TOKEN_RE = /^[A-Za-z][A-Za-z0-9-]{1,15}$/
+const GENE_COLON_CHANGE_RE = /^([A-Za-z][A-Za-z0-9-]{1,15})\s*:\s*((?:[cgmnpr]\.|rs\d+).+)$/i
+const CHANGE_START_RE = /^(?:[cgmnpr]\.\S|rs\d+\b|\(p\.|chr[\dXYM]+[:\s-])/i
+const NON_GENE_TOKEN_RE = /^(?:rs\d+|chr[\dXYM]+)$/i
+
+function isLikelyGeneToken(token: string): boolean {
+  if (!GENE_TOKEN_RE.test(token)) return false
+  if (ACCESSION_ONLY_RE.test(token)) return false
+  if (NON_GENE_TOKEN_RE.test(token)) return false
+  return true
+}
+
+function joinTranscriptAndChange(accession: string, change: string): string {
+  const cleanChange = change.trim().replace(/^:\s*/, '')
+  if (!cleanChange) return accession
+  if (/^[cgmnpr]\./i.test(cleanChange)) return `${accession}:${cleanChange}`
+  return `${accession} ${cleanChange}`
+}
+
+/**
+ * Split a pasted genetic variant string into `{ gene, variantText }` without ever dropping
+ * the transcript accession (e.g. `NM_...`, `ENST...`) or silently discarding unreadable text.
+ *
+ * Supported paste shapes:
+ *   • ClinVar / HGVS: `NM_000492.4(CFTR):c.1521_1523del (p.Phe508del)`
+ *   • Transcript first: `NM_000492.4 CFTR c.1521_1523del`
+ *   • Gene + transcript: `CFTR NM_000492.4 c.1521_1523del` or `CFTR NM_000492.4:c.1521_1523del`
+ *   • Gene + change: `LDLR c.1234G>A (p.Arg412Gln)`, `LDLR:c.1234G>A`, `HBB rs334`
+ *   • Gene alone: `CFTR`, `HLA-B`
+ *   • Anything unrecognizable (or missing a gene): placed whole into `variantText` so nothing is lost.
+ */
+export function parseVariantPaste(raw: string): ParsedVariantPaste {
+  const trimmed = raw.trim().replace(/\s+/g, ' ')
+  if (!trimmed) return { gene: '', variantText: '' }
+
+  // 1. ClinVar / HGVS parenthesized: NM_000492.4(CFTR):c.1521_1523del (p.Phe508del)
+  const paren = trimmed.match(CLINVAR_PAREN_RE)
+  if (paren) {
+    const [, acc, geneTok, rest] = paren
+    if (isLikelyGeneToken(geneTok)) {
+      return {
+        gene: normalizeGeneSymbol(geneTok),
+        variantText: joinTranscriptAndChange(acc, rest),
+      }
+    }
+  }
+
+  // 2. Colon form: LDLR:c.1234G>A (p.Arg412Gln) (must not be an accession like NM_...:c....)
+  const geneColon = trimmed.match(GENE_COLON_CHANGE_RE)
+  if (geneColon && isLikelyGeneToken(geneColon[1])) {
+    return {
+      gene: normalizeGeneSymbol(geneColon[1]),
+      variantText: geneColon[2].trim(),
+    }
+  }
+
+  const tokens = trimmed.split(' ')
+
+  // 3. Transcript first, space-separated: NM_000492.4 CFTR c.1521_1523del ...
+  if (tokens.length >= 3) {
+    const firstClean = tokens[0].replace(/:$/, '')
+    if (ACCESSION_ONLY_RE.test(firstClean) && isLikelyGeneToken(tokens[1])) {
+      const rest = tokens.slice(2).join(' ')
+      if (CHANGE_START_RE.test(rest)) {
+        return {
+          gene: normalizeGeneSymbol(tokens[1]),
+          variantText: joinTranscriptAndChange(firstClean, rest),
+        }
+      }
+    }
+  }
+
+  // 4. Gene first + transcript + change: CFTR NM_000492.4 c.1521_1523del OR CFTR NM_000492.4:c.1521_1523del
+  if (tokens.length >= 2 && isLikelyGeneToken(tokens[0])) {
+    const secondAcc = tokens[1].match(ACCESSION_PREFIX_RE)
+    if (secondAcc) {
+      const [, acc, inlineChange] = secondAcc
+      const tail = tokens.slice(2).join(' ')
+      const combinedChange = [inlineChange, tail].filter(Boolean).join(' ')
+      return {
+        gene: normalizeGeneSymbol(tokens[0]),
+        variantText: joinTranscriptAndChange(acc, combinedChange),
+      }
+    }
+
+    // 5. Gene first + recognizable change: LDLR c.1234G>A (p.Arg412Gln), HBB rs334, MT-TL1 m.3243A>G
+    const rest = tokens.slice(1).join(' ')
+    if (CHANGE_START_RE.test(rest)) {
+      return {
+        gene: normalizeGeneSymbol(tokens[0]),
+        variantText: rest,
+      }
+    }
+  }
+
+  // 6. Bare gene symbol alone: CFTR, HLA-B, MT-TL1
+  if (tokens.length === 1 && isLikelyGeneToken(tokens[0])) {
+    return {
+      gene: normalizeGeneSymbol(tokens[0]),
+      variantText: '',
+    }
+  }
+
+  // 7. Fallback: keep the entire paste intact in the change box instead of guessing or dropping it.
+  return { gene: '', variantText: trimmed }
+}
+
 export function labelFor<T extends string>(
   options: readonly { value: T; label: string }[],
   value: T | undefined,
