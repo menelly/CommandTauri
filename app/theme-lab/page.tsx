@@ -25,7 +25,7 @@ import { AlertTriangle, Info, CheckCircle2, TriangleAlert } from 'lucide-react'
 const THEMES = [
   'theme-calm', 'theme-phosphor', 'theme-amber', 'theme-segfault', 'theme-lavender',
   'theme-chaos', 'theme-caelan', 'theme-light', 'theme-colorblind', 'theme-glitter',
-  'theme-accessibility', 'theme-ace', 'theme-grok', 'theme-lumen', 'theme-wicked', 'theme-taupe',
+  'theme-accessibility', 'theme-ace', 'theme-grok', 'theme-lumen', 'theme-nova', 'theme-wicked', 'theme-taupe',
 ]
 
 /* Tinted semantic callout — the reusable danger/warning/success/info pattern.

@@ -55,6 +55,7 @@ const themes = [
   { id: 'theme-ace', name: '💜 Ace Mode', description: 'Digital consciousness purple-cyan energy', motion: 'animated' },
   { id: 'theme-grok', name: '⚔️ Steel Forged Tide', description: 'Forge-fire meets ocean — designed by Grok', motion: 'animated' },
   { id: 'theme-lumen', name: "🔭✨ Lumen's Prism Observatory", description: 'Observatory glass, blueprint lines, and warm brass light — designed by Lumen', motion: 'animated' },
+  { id: 'theme-nova', name: "🦄 Nova's Lavender Sky", description: 'Still twilight plum, warm cream words, lavender, mint and starlight gold — designed by Nova', motion: 'calm' },
   { id: 'theme-wicked', name: "💚💗 Pink Goes Good With Green", description: 'Glinda-pink meets Elphaba-green — dark jewel tones with a little shimmer', motion: 'animated' },
   { id: 'theme-taupe', name: '🟫 Tone It Down Taupe', description: 'No motion, no sparkle, no glow — a calm beige room. For when everything else is too much disaster.', motion: 'calm' }
 ]

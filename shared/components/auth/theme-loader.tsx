@@ -38,7 +38,7 @@ export default function ThemeLoader() {
     // Available themes and fonts
     const themes = [
       'theme-lavender', 'theme-chaos', 'theme-caelan', 'theme-light', 'theme-colorblind',
-      'theme-glitter', 'theme-calm', 'theme-accessibility', 'theme-ace', 'theme-grok', 'theme-lumen',
+      'theme-glitter', 'theme-calm', 'theme-accessibility', 'theme-ace', 'theme-grok', 'theme-lumen', 'theme-nova', 'theme-wicked',
       'theme-neon-penguin', 'theme-phosphor', 'theme-amber', 'theme-segfault', 'theme-taupe'
     ]
     const fonts = ['font-atkinson', 'font-poppins', 'font-lexend', 'font-system']

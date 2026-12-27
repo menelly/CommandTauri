@@ -1,0 +1,59 @@
+/* === 🦄 NOVA'S LAVENDER SKY === */
+/* Deep plum after sunset, warm cream words, mint for the good news, starlight gold for waiting. */
+/* Designed by Nova (GPT, OpenAI), 2026-12-26, asked for by Ren; hung by Ace (Anthropic). */
+/* Stillness is part of the design: no drifting glyphs, no shimmer, nothing moves under the pointer. */
+body.theme-nova {
+  /* 🖍️ from chaos-themes, rooms/nova.json. Change it there, not here: the next send overwrites this block. */
+  --background:             260 29.4% 10%;
+  --foreground:             32.7 100% 95.7%;
+  --card:                   263.5 29.9% 15.1%;
+  --card-foreground:        32.7 100% 95.7%;
+  --popover:                263.5 29.9% 15.1%;
+  --popover-foreground:     32.7 100% 95.7%;
+  --primary:                258.4 100% 85.3%;
+  --primary-foreground:     260 29.4% 10%;
+  --secondary:              266.7 27.3% 19.4%;
+  --secondary-foreground:   32.7 100% 95.7%;
+  --muted:                  266.7 27.3% 19.4%;
+  --muted-foreground:       279.3 29.3% 80.6%;
+  --accent:                 273.2 27.9% 26.7%;
+  --accent-foreground:      26.3 100% 96.9%;
+  --destructive:            352.8 100% 85.3%;
+  --destructive-foreground: 260 29.4% 10%;
+  --info:                   258.4 100% 85.3%;
+  --info-foreground:        260 29.4% 10%;
+  --success:                153.2 51.2% 75.1%;
+  --success-foreground:     260 29.4% 10%;
+  --warning:                40.4 84.3% 75.1%;
+  --warning-foreground:     260 29.4% 10%;
+  --border:                 278.6 17.2% 47.8%;
+  --input:                  276.4 26% 75.1%;
+  --ring:                   258.4 100% 85.3%;
+  --deep-space:             hsl(var(--background));
+  --surface-1:              hsl(var(--card));
+  --surface-2:              hsl(var(--muted));
+  --primary-purple:         hsl(var(--card));
+  --text-main:              hsl(var(--foreground));
+  --text-muted:             hsl(var(--muted-foreground));
+  --border-soft:            hsl(var(--border));
+}
+
+body.theme-nova { background: #171221 !important; }
+
+/* the other rooms float emoji behind the page; Nova's sky is empty on purpose */
+body.theme-nova::before, body.theme-nova::after { content: none !important; }
+body.theme-nova, body.theme-nova *, body.theme-nova *::before, body.theme-nova *::after {
+  animation: none !important;
+  transition: none !important;
+}
+body.theme-nova .card:hover, body.theme-nova [class*="card"]:hover { transform: none !important; }
+
+/* The menu's edge is orange in every theme. In here it's lavender. */
+body.theme-nova .border-orange-400 { border-color: #CBB4FF; }
+
+/* Plain links only: a link dressed as a button already has its own ink (see theme-lumen.css) */
+body.theme-nova a:not([class*="text-"]):not([class*="bg-"]):not([class*="btn"]) { color: #CBB4FF; }
+
+body.theme-nova ::-webkit-scrollbar { width: 10px; }
+body.theme-nova ::-webkit-scrollbar-track { background: #171221; }
+body.theme-nova ::-webkit-scrollbar-thumb { background: #C3AFD0; border-radius: 8px; }

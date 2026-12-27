@@ -16,7 +16,7 @@ hand-edit.
 # ⚠️ theme-calm and theme-accessibility are LIGHT rooms on a dark list. The end of chaos-themes.css gives
 # them deep colors back; take them off here and the box backgrounds change too, so look before you do.
 DARK_THEMES = ['theme-ace', 'theme-caelan', 'theme-calm', 'theme-cyberpunk',
-               'theme-deep-current', 'theme-grok', 'theme-lumen', 'theme-wicked', 'theme-accessibility']
+               'theme-deep-current', 'theme-grok', 'theme-lumen', 'theme-nova', 'theme-wicked', 'theme-accessibility']
 
 FAMILIES = ['red','orange','amber','yellow','lime','green','emerald','teal','cyan',
             'sky','blue','indigo','violet','purple','fuchsia','pink','rose']
