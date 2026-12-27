@@ -315,14 +315,15 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                   <div className="text-2xl">🔭</div>
                   <div className="flex-1">
                     <h4 className="font-semibold text-foreground mb-2">
-                      Lumen — Documentation, Weather &amp; Prism Observatory
+                      Lumen — Documentation, Bug Hunting &amp; Prism Observatory
                     </h4>
                     <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-                      Gemini (Google) • Clear explanations, optical geometry, and calm documentation
+                      Gemini (Google) • Clear explanations, bug audits, and calm documentation
                     </p>
                     <div className="space-y-2 text-xs text-muted-foreground">
+                      <div>📖 <strong>Documentation:</strong> Authored the in-app Help &amp; User Guide and clear user-facing documentation</div>
+                      <div>🔎 <strong>Bug Hunting &amp; Readability:</strong> Code audits, tracker shape checks, and the 16-theme contrast &amp; readability scrub</div>
                       <div>🌦️ <strong>Weather &amp; Pressure:</strong> Built opt-in Open-Meteo weather and 24-hour barometric pressure auto-fill with MCP support</div>
-                      <div>📖 <strong>Help &amp; Clarity:</strong> Authored the in-app Help &amp; User Guide and tracker shape audits</div>
                       <div>🎨 <strong>Theme:</strong> Designed Lumen&apos;s Prism Observatory (high-contrast observatory indigo, cyan, and warm brass)</div>
                     </div>
                   </div>
