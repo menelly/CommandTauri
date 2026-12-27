@@ -181,7 +181,7 @@ export const GUIDES: Record<string, TrackerGuide> = {
       time: { kind: 'text', about: 'Optional free-text schedule note, e.g. "With breakfast"' },
       dailyMaintain: { kind: 'yes', about: 'true to include in Today\'s Medications daily checklist' },
       active: { kind: 'yes', about: 'false when stopped/inactive' },
-      dateStarted: { kind: 'text', about: 'YYYY-MM-DD date started' },
+      dateStarted: { kind: 'text', about: 'YYYY-MM-DD date started. Leave out if they did not say; never guess it.' },
       dateStopped: { kind: 'text', about: 'YYYY-MM-DD date stopped' },
       conditionTreating: { kind: 'text', about: 'What it treats' },
       prescribingDoctor: { kind: 'text', about: 'Prescriber name' },

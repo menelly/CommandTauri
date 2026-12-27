@@ -36,5 +36,9 @@ console.log('\n🖨️ and the print screen really asks for all of them')
 const modal = readFileSync('app/settings/print-export-modal.tsx', 'utf8')
 check('it hands over the whole tracker shelf', /medicationsForReport\(await getAllCategoryData\(CATEGORIES\.TRACKER\)\)/.test(modal), true)
 
+console.log('\n📅 no start date given = none written down')
+const bridge = readFileSync('lib/mcp-bridge.ts', 'utf8')
+check('the AI door never uses the day it was added', /dateStarted: typeof fields\.dateStarted === 'string' && fields\.dateStarted \? fields\.dateStarted : undefined,/.test(bridge), true)
+
 console.log(failed ? `\n❌ ${failed} failed` : '\n✅ report-medications: all good')
 process.exit(failed ? 1 : 0)

@@ -498,7 +498,9 @@ export async function answerMcpRequest(
             genericName: fields.genericName || '',
             active: fields.active !== false,
             dailyMaintain: Boolean(fields.dailyMaintain),
-            dateStarted: typeof fields.dateStarted === 'string' && fields.dateStarted ? fields.dateStarted : date,
+            // nobody said when it was started = no start date. This used to write down the day it was ADDED, so a
+            // medicine taken for years claimed to have started today (found by poctobot, 2026-12-27)
+            dateStarted: typeof fields.dateStarted === 'string' && fields.dateStarted ? fields.dateStarted : undefined,
             createdAt: now,
             updatedAt: now,
             source: 'ai-mcp',
@@ -532,7 +534,10 @@ export async function answerMcpRequest(
             window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'tracker', subcategory: 'medications' } }))
           }
           onWrite?.({ date, subcategory: 'medications', action: 'added', summary, undo })
-          return { saved: true, date, category: 'tracker', subcategory: 'medications', medication: savedMed }
+          return {
+            saved: true, date, category: 'tracker', subcategory: 'medications', medication: savedMed,
+            ...(savedMed.dateStarted ? {} : { note: 'No start date was given, so none was saved. Ask the user if they want to add one; never guess it.' }),
+          }
         }
 
         // Only trackers that already keep an entries list somewhere. Stops typos and
