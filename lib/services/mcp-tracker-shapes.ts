@@ -69,6 +69,13 @@ export function isAdherenceTarget(category: string, subcategory: string): boolea
   return category === 'tracker' && subcategory === 'medication-adherence'
 }
 
+export function isGeneticVariantRow(category: string, subcategory: string): 'genetic-variants' | 'family-genetic-variants' | null {
+  if (category !== 'user') return null
+  if (subcategory === 'genetic-variants' || subcategory.startsWith('genetic-variants-')) return 'genetic-variants'
+  if (subcategory === 'family-genetic-variants' || subcategory.startsWith('family-genetic-variants-')) return 'family-genetic-variants'
+  return null
+}
+
 /**
  * Collapse a raw DB `(category, subcategory)` into its canonical tracker name for
  * `chaos_list_trackers`. Prevents `hydration-hydration-1716...`, `lines-tubes-123`,
@@ -96,6 +103,10 @@ export function canonicalizeTrackerRow(
   }
   if (isDiabetesTarget(category, subcategory) || isAdherenceTarget(category, subcategory)) {
     return { category, subcategory, rowPerEntryAddable: false, specialAddable: true }
+  }
+  const geneticDrawer = isGeneticVariantRow(category, subcategory)
+  if (geneticDrawer) {
+    return { category: 'user', subcategory: geneticDrawer, rowPerEntryAddable: false, specialAddable: true }
   }
   return { category, subcategory, rowPerEntryAddable: false, specialAddable: false }
 }

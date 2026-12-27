@@ -261,6 +261,66 @@ export const GUIDES: Record<string, TrackerGuide> = {
       tags: { kind: 'list', about: 'Optional tags' },
     },
   },
+  'genetic-variants': {
+    about:
+      'Add one personal variant OR a batch list (`{ variants: [...] }`) to My Known Variants — use category: "user", subcategory: "genetic-variants". ' +
+      'Read & write only, one notice with Undo, never delete, and genetics stay off printouts by default (any printout/report field or unknown key is refused). ' +
+      'Gene symbol is required; leave every unknown field out (never guess). Duplicates already in My Known Variants are skipped and named. ' +
+      'Each item may be a structured object or a pasted gene+change string (e.g. "NM_000492.4(CFTR):c.1521_1523del"); for a gene alone, pass `{ "gene": "CFTR" }`.',
+    fields: {
+      gene: { kind: 'text', about: 'Required (unless parsed from paste): HGNC gene symbol, e.g. "CFTR", "HBB", "LDLR"' },
+      paste: { kind: 'text', about: 'Optional raw HGVS/ClinVar paste string to auto-split into gene + variantText (must agree with explicit gene/variantText if both are sent)' },
+      variantText: { kind: 'text', about: 'Exact change with transcript when applicable, e.g. "NM_000492.4:c.1521_1523del (p.Phe508del)"' },
+      zygosity: { kind: 'choice', options: ['heterozygous', 'homozygous', 'hemizygous', 'compound-heterozygous', 'mitochondrial', 'unknown'], about: 'Copies / zygosity (leave out if unknown)' },
+      vafOrHeteroplasmyPct: { kind: 'number', min: 0, max: 100, about: 'VAF or heteroplasmy percentage, 0 to 100 (leave out if not stated)' },
+      parentOfOrigin: { kind: 'choice', options: ['maternal', 'paternal', 'both', 'de-novo', 'unknown'], about: 'Parent of origin when known' },
+      classification: { kind: 'choice', options: ['pathogenic', 'likely-pathogenic', 'vus', 'likely-benign', 'benign', 'risk-factor', 'unclassified'], about: 'Classification (leave out if unknown)' },
+      classifiedBy: { kind: 'choice', options: ['clinical-lab', 'clinvar', 'clinician', 'self-review', 'multiple', 'unknown'], about: 'Whose call it is' },
+      classificationDate: { kind: 'text', about: 'Real YYYY-MM-DD calendar date classified' },
+      sourceOrPlatform: { kind: 'text', about: 'Lab, sequencing service, panel, or pipeline' },
+      evidenceTypes: { kind: 'list', suggestions: ['wgs', 'exome', 'clinical-lab', 'snp-chip', 'igv-reads', 'multi-sample', 'family-segregation', 'possible-mosaic', 'possible-artifact'], about: 'How it is known (multi-select)' },
+      wgsRuns: { kind: 'number', min: 1, max: 99, about: 'Whole-genome run count (whole number 1–99, leave out if not stated)' },
+      wgsDepth: { kind: 'text', about: 'Sequencing depth, e.g. "30x"' },
+      evidenceNotes: { kind: 'text', about: 'Evidence notes' },
+      inheritanceMode: { kind: 'choice', options: ['autosomal-dominant', 'autosomal-recessive', 'x-linked', 'mitochondrial', 'multifactorial', 'unknown'], about: 'Inheritance mode' },
+      pathways: { kind: 'list', about: 'Pathways / body systems' },
+      associatedSymptoms: { kind: 'list', about: 'Associated symptoms' },
+      notes: { kind: 'text', about: 'Anything else, in their words' },
+      tags: { kind: 'list', about: 'Optional tags' },
+    },
+  },
+  'family-genetic-variants': {
+    about:
+      'Add one family variant OR a batch list (`{ variants: [...] }`) to Family Known Variants — use category: "user", subcategory: "family-genetic-variants". ' +
+      'Kept strictly separate from My Known Variants. Requires biological `relationship` and NEVER accepts a person\'s name (name fields and unknown keys are refused). ' +
+      'For relationships that can be more than one person (e.g. sibling, child, cousin), include a non-identifying `relationshipNote` (e.g. "older sibling") to tell them apart. ' +
+      'Read & write only, one notice with Undo, never delete, and off printouts by default (any printout/report field is refused).',
+    fields: {
+      gene: { kind: 'text', about: 'Required (unless parsed from paste): HGNC gene symbol, e.g. "CFTR", "HBB"' },
+      paste: { kind: 'text', about: 'Optional raw HGVS/ClinVar paste string to auto-split into gene + variantText (must agree with explicit gene/variantText if both are sent)' },
+      variantText: { kind: 'text', about: 'Exact change with transcript when applicable' },
+      relationship: { kind: 'choice', options: ['mother', 'father', 'sibling', 'child', 'maternal-grandparent', 'paternal-grandparent', 'maternal-aunt-uncle', 'paternal-aunt-uncle', 'cousin', 'other-relative'], about: 'Required: biological relationship (never a person\'s name)' },
+      relationshipNote: { kind: 'text', about: 'Optional non-identifying note, e.g. "older sibling", "maternal side" (no name)' },
+      familyTested: { kind: 'choice', options: ['tested', 'inferred', 'unknown'], about: 'Whether the relative was sequenced/tested or inferred' },
+      familySharesSymptoms: { kind: 'yes', about: 'true if the relative shares related symptoms' },
+      zygosity: { kind: 'choice', options: ['heterozygous', 'homozygous', 'hemizygous', 'compound-heterozygous', 'mitochondrial', 'unknown'], about: 'Copies / zygosity (leave out if unknown)' },
+      vafOrHeteroplasmyPct: { kind: 'number', min: 0, max: 100, about: 'VAF or heteroplasmy percentage, 0 to 100 (leave out if not stated)' },
+      parentOfOrigin: { kind: 'choice', options: ['maternal', 'paternal', 'both', 'de-novo', 'unknown'], about: 'Parent of origin when known' },
+      classification: { kind: 'choice', options: ['pathogenic', 'likely-pathogenic', 'vus', 'likely-benign', 'benign', 'risk-factor', 'unclassified'], about: 'Classification' },
+      classifiedBy: { kind: 'choice', options: ['clinical-lab', 'clinvar', 'clinician', 'self-review', 'multiple', 'unknown'], about: 'Whose call it is' },
+      classificationDate: { kind: 'text', about: 'Real YYYY-MM-DD calendar date classified' },
+      sourceOrPlatform: { kind: 'text', about: 'Lab, panel, or source' },
+      evidenceTypes: { kind: 'list', suggestions: ['wgs', 'exome', 'clinical-lab', 'snp-chip', 'igv-reads', 'multi-sample', 'family-segregation', 'possible-mosaic', 'possible-artifact'], about: 'How it is known' },
+      wgsRuns: { kind: 'number', min: 1, max: 99, about: 'Whole-genome run count (whole number 1–99, leave out if not stated)' },
+      wgsDepth: { kind: 'text', about: 'Sequencing depth, e.g. "30x"' },
+      evidenceNotes: { kind: 'text', about: 'Evidence notes' },
+      inheritanceMode: { kind: 'choice', options: ['autosomal-dominant', 'autosomal-recessive', 'x-linked', 'mitochondrial', 'multifactorial', 'unknown'], about: 'Inheritance mode' },
+      pathways: { kind: 'list', about: 'Pathways / body systems' },
+      associatedSymptoms: { kind: 'list', about: 'Associated symptoms' },
+      notes: { kind: 'text', about: 'Anything else, in their words' },
+      tags: { kind: 'list', about: 'Optional tags' },
+    },
+  },
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)

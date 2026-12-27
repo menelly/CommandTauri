@@ -28,7 +28,9 @@ import { EditEntryButton, DeleteEntryButton } from "@/components/ui/entry-action
 import { TagInput } from "@/components/tag-input"
 import { useDailyData, CATEGORIES, formatDateForStorage, getCurrentTimestamp } from "@/lib/database"
 import { getDB } from "@/lib/database/dexie-db"
+import { isDemoSandbox } from "@/lib/pwa-mode"
 import { useToast } from "@/hooks/use-toast"
+import { MCP_DATA_CHANGED_EVENT } from "@/lib/mcp-bridge"
 import { ArrowLeft, Dna, Edit, Plus, ShieldAlert, Trash2, Users, AlertTriangle } from "lucide-react"
 import {
   MY_VARIANTS_SUBCATEGORY,
@@ -42,6 +44,7 @@ import {
   RELATIONSHIP_OPTIONS,
   COMMON_PATHWAYS,
   normalizeGeneSymbol,
+  parseVariantPaste,
   labelFor,
   validateVariantDraft,
   formatEvidenceSummary,
@@ -74,6 +77,7 @@ export default function GeneticsPage() {
   const [familyVariants, setFamilyVariants] = useState<GeneticVariantEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
+  const [prefilledFromSearch, setPrefilledFromSearch] = useState(false)
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false)
@@ -135,11 +139,25 @@ export default function GeneticsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    const onMcpChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ category?: string; subcategory?: string }>)?.detail
+      if (!detail || detail.category === CATEGORIES.USER) {
+        void loadAll()
+      }
+    }
+    window.addEventListener(MCP_DATA_CHANGED_EVENT, onMcpChange)
+    return () => window.removeEventListener(MCP_DATA_CHANGED_EVENT, onMcpChange)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const openNew = (targetScope: VariantScope) => {
+    const pasted = parseVariantPaste(searchQuery)
     setEditing(null)
     setScope(targetScope)
-    setGene("")
-    setVariantText("")
+    setGene(pasted.gene)
+    setVariantText(pasted.variantText)
+    setPrefilledFromSearch(Boolean(searchQuery.trim()))
     setZygosity("unknown")
     setVafPct("")
     setParentOfOrigin("unknown")
@@ -164,6 +182,7 @@ export default function GeneticsPage() {
   }
 
   const openEdit = (entry: GeneticVariantEntry) => {
+    setPrefilledFromSearch(false)
     setEditing(entry)
     setScope(entry.scope)
     setGene(entry.gene)
@@ -246,17 +265,64 @@ export default function GeneticsPage() {
       updatedAt: now,
     }
     const prefix = scope === "self" ? MY_VARIANTS_SUBCATEGORY : FAMILY_VARIANTS_SUBCATEGORY
-    const storageDate = editing?.createdAt
-      ? formatDateForStorage(new Date(editing.createdAt))
-      : formatDateForStorage(new Date())
+    const rowSubcategory = `${prefix}-${id}`
+    const rowTags = ["genetics", fullEntry.gene.toLowerCase()]
 
     try {
-      await saveData(storageDate, CATEGORIES.USER, `${prefix}-${id}`, fullEntry, [
-        "genetics",
-        fullEntry.gene.toLowerCase(),
-      ])
+      if (editing && !isDemoSandbox()) { // the demo never keeps a visitor's changes (saveData below knows that; this direct path has to be told)
+        // Update IN PLACE by subcategory (date-agnostic, like CHA-273 meds), so editing a variant
+        // saved under a different shelf date can never spawn a duplicate copy.
+        const database = getDB()
+        const existingRows = (await database.daily_data
+          .where("subcategory")
+          .equals(rowSubcategory)
+          .toArray())
+          .filter(r => r.category === CATEGORIES.USER && !r.metadata?.deleted_at)
+        if (existingRows.length > 0) {
+          existingRows.sort((a, b) =>
+            String(a.metadata?.created_at || "").localeCompare(String(b.metadata?.created_at || "")) ||
+            (a.id ?? 0) - (b.id ?? 0),
+          )
+          const [canonical, ...dupes] = existingRows
+          await database.daily_data.update(canonical.id!, {
+            content: fullEntry,
+            tags: rowTags,
+            metadata: {
+              ...(canonical.metadata ?? {}),
+              created_at: canonical.metadata?.created_at ?? now,
+              updated_at: now,
+              user_id: canonical.metadata?.user_id ?? "default-user",
+              version: (canonical.metadata?.version ?? 1) + 1,
+            },
+          })
+          for (const dupe of dupes) {
+            if (dupe.id != null) {
+              await database.daily_data.update(dupe.id, {
+                metadata: {
+                  ...(dupe.metadata ?? {}),
+                  created_at: dupe.metadata?.created_at ?? now,
+                  updated_at: now,
+                  deleted_at: now,
+                  version: (dupe.metadata?.version ?? 1) + 1,
+                },
+              })
+            }
+          }
+        } else {
+          const storageDate = editing.createdAt
+            ? formatDateForStorage(new Date(editing.createdAt))
+            : formatDateForStorage(new Date())
+          await saveData(storageDate, CATEGORIES.USER, rowSubcategory, fullEntry, rowTags)
+        }
+      } else {
+        await saveData(formatDateForStorage(new Date()), CATEGORIES.USER, rowSubcategory, fullEntry, rowTags)
+      }
       setModalOpen(false)
       setEditing(null)
+      if (prefilledFromSearch && !editing) {
+        setSearchQuery("")
+      }
+      setPrefilledFromSearch(false)
       await loadAll()
       toast({
         title: editing ? "Variant updated" : "Variant saved",
@@ -272,19 +338,24 @@ export default function GeneticsPage() {
     const prefix = entry.scope === "self" ? MY_VARIANTS_SUBCATEGORY : FAMILY_VARIANTS_SUBCATEGORY
     try {
       const database = getDB()
-      const record = await database.daily_data
+      // Soft-delete EVERY copy matching this variant's subcategory so no duplicate can linger.
+      const records = await database.daily_data
         .where("subcategory")
         .equals(`${prefix}-${entry.id}`)
-        .first()
-      if (record && record.id != null) {
-        await database.daily_data.update(record.id, {
-          metadata: {
-            ...(record.metadata ?? {}),
-            created_at: record.metadata?.created_at ?? getCurrentTimestamp(),
-            updated_at: getCurrentTimestamp(),
-            deleted_at: getCurrentTimestamp(),
-          },
-        })
+        .toArray()
+      const delNow = getCurrentTimestamp()
+      for (const record of records) {
+        if (record.category === CATEGORIES.USER && record.id != null && !record.metadata?.deleted_at) {
+          await database.daily_data.update(record.id, {
+            metadata: {
+              ...(record.metadata ?? {}),
+              created_at: record.metadata?.created_at ?? delNow,
+              updated_at: delNow,
+              deleted_at: delNow,
+              version: (record.metadata?.version ?? 1) + 1,
+            },
+          })
+        }
       }
       await loadAll()
       toast({
@@ -303,6 +374,7 @@ export default function GeneticsPage() {
     return list.filter(v =>
       v.gene.toLowerCase().includes(q) ||
       (v.variantText && v.variantText.toLowerCase().includes(q)) ||
+      `${v.gene} ${v.variantText || ""}`.toLowerCase().includes(q) ||
       (v.sourceOrPlatform && v.sourceOrPlatform.toLowerCase().includes(q)) ||
       (v.pathways || []).some(p => p.toLowerCase().includes(q)) ||
       (v.associatedSymptoms || []).some(s => s.toLowerCase().includes(q)) ||
@@ -448,15 +520,15 @@ export default function GeneticsPage() {
           </CardContent>
         </Card>
 
-        {/* Search + Add */}
+        {/* Search / Paste + Add */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex-1 min-w-[200px]">
-            <Label htmlFor="variants-search" className="sr-only">Filter variants</Label>
+            <Label htmlFor="variants-search" className="sr-only">Search saved variants or paste a variant to add</Label>
             <Input
               id="variants-search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by gene, variant, pathway, symptom, or source..."
+              placeholder="Search saved variants, or paste a gene / variant to add..."
             />
           </div>
           <Button onClick={() => openNew(activeTab)}>
