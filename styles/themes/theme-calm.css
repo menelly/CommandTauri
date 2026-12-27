@@ -8,32 +8,39 @@
  * sync — scripts/verify-theme-tokens.mjs checks both. Values match the served
  * file: primary #1565c0 (white text 5.8:1), muted #355080 (7:1 on bg). */
 body.theme-calm {
-  --background: 205 87% 94%;
-  --foreground: 222 37% 19%;
-  --card: 0 0% 100%;
-  --card-foreground: 222 37% 19%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 222 37% 19%;
-  --primary: 212 80% 42%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 207 89% 86%;
-  --secondary-foreground: 222 37% 19%;
-  --muted: 205 87% 94%;
-  --muted-foreground: 218 41% 35%;
-  --accent: 207 89% 86%;
-  --accent-foreground: 222 37% 19%;
-  --destructive: 0 66% 42%;
+  /* 🖍️ from chaos-themes, rooms/calm.json. Change it there, not here: the next send overwrites this block. */
+  --background:             205 87% 94%;
+  --foreground:             222 37% 19%;
+  --card:                   0 0% 100%;
+  --card-foreground:        222 37% 19%;
+  --popover:                0 0% 100%;
+  --popover-foreground:     222 37% 19%;
+  --primary:                212 80% 42%;
+  --primary-foreground:     0 0% 100%;
+  --secondary:              207 89% 86%;
+  --secondary-foreground:   222 37% 19%;
+  --muted:                  205 87% 94%;
+  --muted-foreground:       218 41% 35%;
+  --accent:                 207 89% 86%;
+  --accent-foreground:      222 37% 19%;
+  --destructive:            0 66% 42%;
   --destructive-foreground: 0 0% 100%;
-  /* semantic status tokens (info/success/warning) — see 056 */
-  --info: 211 85% 33%;
-  --info-foreground: 0 0% 100%;
-  --success: 145 68% 25%;
-  --success-foreground: 0 0% 100%;
-  --warning: 26 95% 35%;
-  --warning-foreground: 0 0% 10%;
-  --border: 207 75% 48%;
-  --input: 207 75% 48%;
-  --ring: 212 80% 42%;
+  --info:                   211 85% 33%;
+  --info-foreground:        0 0% 100%;
+  --success:                145 68% 25%;
+  --success-foreground:     0 0% 100%;
+  --warning:                26 95% 35%;
+  --warning-foreground:     0 0% 10%;
+  --border:                 207 75% 48%;
+  --input:                  207 75% 48%;
+  --ring:                   212 80% 42%;
+  --deep-space:             hsl(var(--background));
+  --surface-1:              hsl(var(--card));
+  --surface-2:              hsl(var(--muted));
+  --primary-purple:         hsl(var(--card));
+  --text-main:              hsl(var(--foreground));
+  --text-muted:             hsl(var(--muted-foreground));
+  --border-soft:            hsl(var(--border));
 }
 
 /* Main theme - Calming blues and golds */
