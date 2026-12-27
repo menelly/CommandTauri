@@ -323,6 +323,22 @@ export function formatWeatherSummary(
   return parts.length > 0 ? parts.join(' • ') : 'Weather readings unavailable'
 }
 
+/**
+ * True when an entry's free-text description is an exact copy of its structured
+ * weather summary (either °F or °C), so cards don't print the same readings twice.
+ */
+export function isDuplicateWeatherSummary(
+  description: string | null | undefined,
+  metrics: WeatherSnapshot | null | undefined,
+): boolean {
+  const trimmed = typeof description === 'string' ? description.trim() : ''
+  if (!trimmed || !metrics) return false
+  return (
+    trimmed === formatWeatherSummary(metrics, 'F') ||
+    trimmed === formatWeatherSummary(metrics, 'C')
+  )
+}
+
 export type FetchLike = (input: string, init?: { signal?: AbortSignal }) => Promise<{
   ok: boolean
   status: number

@@ -33,7 +33,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Cloud } from 'lucide-react'
 import { TagInput } from "@/components/tag-input"
 import type { WeatherType, WeatherImpact } from './weather-types'
-import type { WeatherSnapshot } from '@/lib/weather/open-meteo'
+import type { WeatherSnapshot, TemperatureUnit } from '@/lib/weather/open-meteo'
 import { formatWeatherSummary } from '@/lib/weather/open-meteo'
 import { WEATHER_TYPES, WEATHER_ICONS, IMPACT_ANCHORS, impactToNumber } from './weather-constants'
 import { SeverityInput } from '@/components/ui/severity-input'
@@ -56,9 +56,10 @@ interface WeatherFormProps {
     metrics?: WeatherSnapshot
   } | null
   isEditing?: boolean
+  temperatureUnit?: TemperatureUnit
 }
 
-export function WeatherForm({ isOpen, onClose, onSave, initialData, isEditing = false }: WeatherFormProps) {
+export function WeatherForm({ isOpen, onClose, onSave, initialData, isEditing = false, temperatureUnit = 'F' }: WeatherFormProps) {
   const [weatherTypes, setWeatherTypes] = useState<WeatherType[]>(initialData?.weatherTypes || [])
   // null = not recorded (user hasn't moved the slider). 1–10 once they do.
   const [weatherImpact, setWeatherImpact] = useState<number | null>(
@@ -147,7 +148,7 @@ export function WeatherForm({ isOpen, onClose, onSave, initialData, isEditing = 
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                {formatWeatherSummary(weatherMetrics)}
+                {formatWeatherSummary(weatherMetrics, temperatureUnit)}
               </p>
             </div>
           )}

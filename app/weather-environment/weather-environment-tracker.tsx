@@ -65,10 +65,12 @@ import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
 import { isSameEntry, unpackTrackerEntries } from '@/lib/services/tracker-entries'
 import {
   formatWeatherSummary,
+  isDuplicateWeatherSummary,
   suggestWeatherTypes,
   type WeatherSnapshot,
   type TemperatureUnit,
 } from '@/lib/weather/open-meteo'
+import { loadWeatherAutoFillPrefs } from '@/lib/weather/prefs'
 
 /** Read weather/allergen entries from either the standard `{ entries: [...] }` shape
  *  (used by MCP and new saves) or legacy bare-array / JSON-string / single-object saves. */
@@ -93,6 +95,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
   // State management
   const [currentDate, setCurrentDate] = useState<Date>(selectedDate)
   const [activeTab, setActiveTab] = useState("weather")
+  const [temperatureUnit, setTemperatureUnit] = useState<TemperatureUnit>(() => loadWeatherAutoFillPrefs().unit)
   const [isAddWeatherDialogOpen, setIsAddWeatherDialogOpen] = useState(false)
   const [prefillWeatherData, setPrefillWeatherData] = useState<{
     weatherTypes: WeatherType[]
@@ -117,6 +120,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
 
   // Load today's entries (and reload when an AI writes via MCP)
   useEffect(() => {
+    setTemperatureUnit(loadWeatherAutoFillPrefs().unit)
     loadTodayEntries()
   }, [currentDate, isLoading])
 
@@ -204,11 +208,12 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
 
   // Weather form handlers
   const handleUseAutoFillSnapshot = (snapshot: WeatherSnapshot, unit: TemperatureUnit) => {
+    setTemperatureUnit(unit)
     const suggested = suggestWeatherTypes(snapshot) as WeatherType[]
     setPrefillWeatherData({
       weatherTypes: suggested, // may be empty: we don't invent a sky nobody reported
       impact: undefined,
-      description: formatWeatherSummary(snapshot, unit),
+      description: '', // readings live in metrics; leave description open for the user's own notes
       tags: ['auto-filled'],
       metrics: snapshot,
     })
@@ -550,7 +555,10 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
 
         {/* Weather Tab */}
         <TabsContent value="weather" className="space-y-4">
-          <WeatherAutoFillCard onUseSnapshot={handleUseAutoFillSnapshot} />
+          <WeatherAutoFillCard
+            onUseSnapshot={handleUseAutoFillSnapshot}
+            onUnitChange={setTemperatureUnit}
+          />
 
           <Card>
             <CardHeader>
@@ -614,10 +622,10 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
                           <p className="text-sm">Impact: <strong>{impactDisplay(entry.impact)}</strong></p>
                           {entry.metrics && (
                             <p className="text-xs text-muted-foreground mt-1 rounded bg-muted/40 px-2 py-1">
-                              {formatWeatherSummary(entry.metrics)}
+                              {formatWeatherSummary(entry.metrics, temperatureUnit)}
                             </p>
                           )}
-                          {entry.description && (
+                          {entry.description && !isDuplicateWeatherSummary(entry.description, entry.metrics) && (
                             <p className="text-sm text-muted-foreground mt-1">{entry.description}</p>
                           )}
                           {entry.tags && entry.tags.length > 0 && (
@@ -790,6 +798,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
         }}
         onSave={handleAddWeatherEntry}
         initialData={prefillWeatherData}
+        temperatureUnit={temperatureUnit}
       />
 
       <WeatherForm
@@ -807,6 +816,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
           metrics: editingWeatherEntry.metrics,
         } : null}
         isEditing={true}
+        temperatureUnit={temperatureUnit}
       />
 
       {/* Allergen Form Dialogs */}
