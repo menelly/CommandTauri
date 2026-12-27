@@ -29,6 +29,7 @@ import { TagInput } from "@/components/tag-input"
 import { useDailyData, CATEGORIES, formatDateForStorage, getCurrentTimestamp } from "@/lib/database"
 import { getDB } from "@/lib/database/dexie-db"
 import { useToast } from "@/hooks/use-toast"
+import { MCP_DATA_CHANGED_EVENT } from "@/lib/mcp-bridge"
 import { ArrowLeft, Dna, Edit, Plus, ShieldAlert, Trash2, Users, AlertTriangle } from "lucide-react"
 import {
   MY_VARIANTS_SUBCATEGORY,
@@ -134,6 +135,18 @@ export default function GeneticsPage() {
 
   useEffect(() => {
     void loadAll()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const onMcpChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ category?: string; subcategory?: string }>)?.detail
+      if (!detail || detail.category === CATEGORIES.USER) {
+        void loadAll()
+      }
+    }
+    window.addEventListener(MCP_DATA_CHANGED_EVENT, onMcpChange)
+    return () => window.removeEventListener(MCP_DATA_CHANGED_EVENT, onMcpChange)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

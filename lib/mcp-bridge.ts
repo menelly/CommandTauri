@@ -50,6 +50,13 @@ import {
   type MatchedMedInfo,
 } from '@/lib/services/mcp-tracker-shapes'
 import { MEDICATIONS_CHANGED_EVENT } from '@/lib/hooks/use-medication-tracker'
+import {
+  isGeneticVariantsTarget,
+  scopeForGeneticTarget,
+  drawerLabelFor,
+  prepareGeneticVariantsWrite,
+} from '@/lib/services/mcp-genetics'
+import { MY_VARIANTS_SUBCATEGORY, FAMILY_VARIANTS_SUBCATEGORY, type GeneticVariantEntry } from '@/lib/genetics/variant-types'
 
 export interface McpRequest {
   id: number
@@ -259,6 +266,9 @@ export async function answerMcpRequest(
         }
         if (category === 'tracker' && subcategory === 'missed-work') {
           throw new Error('Missed work entries live under category "user", subcategory "missed-work". Retry with category: "user", subcategory: "missed-work".')
+        }
+        if (category === 'tracker' && (subcategory === MY_VARIANTS_SUBCATEGORY || subcategory === FAMILY_VARIANTS_SUBCATEGORY)) {
+          throw new Error(`Known genetic variants live under category "user", subcategory "${subcategory}". Retry with category: "user", subcategory: "${subcategory}".`)
         }
 
         // 1️⃣ One-row-per-entry trackers (hydration, sleep, movement, sensory, lines-tubes, gu, ent, thyroid, adrenal, postpartum, selfcare, user/missed-work)
@@ -533,6 +543,122 @@ export async function answerMcpRequest(
           }
           onWrite?.({ date, subcategory: 'medications', action: 'added', summary, undo })
           return { saved: true, date, category: 'tracker', subcategory: 'medications', medication: savedMed }
+        }
+
+        // 5️⃣ Known Genetic Variants (`user/genetic-variants` & `user/family-genetic-variants`) —
+        // Read & write only, single OR batch (`{ variants: [...] }`), all-or-nothing validation,
+        // skips & names duplicates already in that drawer, ONE visible notice + ONE targeted Undo.
+        if (isGeneticVariantsTarget(category, subcategory)) {
+          const targetScope = scopeForGeneticTarget(subcategory)
+          const prefix = targetScope === 'family' ? FAMILY_VARIANTS_SUBCATEGORY : MY_VARIANTS_SUBCATEGORY
+          const drawer = drawerLabelFor(targetScope)
+
+          const existingRows = (await database.daily_data.where('category').equals('user').toArray())
+            .filter(r => r.subcategory.startsWith(`${prefix}-`) && !isTombstoned(r))
+          const existingInDrawer: GeneticVariantEntry[] = []
+          for (const row of existingRows) {
+            const parsed = parseRowEntryContent(row.content)
+            if (parsed && typeof parsed.gene === 'string') {
+              existingInDrawer.push(parsed as GeneticVariantEntry)
+            }
+          }
+
+          const now = getCurrentTimestamp()
+          const batchSeed = Date.now()
+          const prepared = prepareGeneticVariantsWrite(
+            entry as Record<string, unknown>,
+            targetScope,
+            existingInDrawer,
+            now,
+            (idx) => `var-ai-${batchSeed}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          )
+          if (prepared.ok === false) {
+            throw new Error(`Nothing was added to ${drawer}. ${prepared.errors.join(' ')}`)
+          }
+
+          if (prepared.toAdd.length === 0) {
+            return {
+              saved: false,
+              date,
+              category: 'user',
+              subcategory,
+              drawer,
+              added_count: 0,
+              skipped_count: prepared.skipped.length,
+              added: [],
+              skipped: prepared.skipped,
+              message: `All ${prepared.skipped.length} variant(s) were already in ${drawer}, so nothing new was added.`,
+            }
+          }
+
+          // 🔒 Last look before writing: same profile, still unlocked?
+          if (!hasSessionKey() || getNamespaceId() !== ns) {
+            throw new Error('Chaos Command locked while saving, so nothing was written. Ask the user to unlock, then read before trying again.')
+          }
+
+          const addedRowIds: number[] = []
+          await database.transaction('rw', database.daily_data, async () => {
+            for (const item of prepared.toAdd) {
+              const rowTags = Array.from(new Set(['genetics', item.gene.toLowerCase(), ...(item.tags || [])]))
+              const rowId = await database.daily_data.add({
+                date,
+                category: 'user',
+                subcategory: `${prefix}-${item.id}`,
+                content: item,
+                tags: rowTags,
+                metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
+              })
+              if (typeof rowId === 'number') addedRowIds.push(rowId)
+            }
+          })
+
+          // Targeted Undo: ONLY soft-deletes the exact rows added by THIS batch, never pre-existing or skipped rows.
+          const undo = async () => {
+            if (!hasSessionKey() || getNamespaceId() !== ns) return
+            const undoNow = getCurrentTimestamp()
+            await database.transaction('rw', database.daily_data, async () => {
+              for (const rowId of addedRowIds) {
+                const current = await database.daily_data.get(rowId)
+                if (!current || current.metadata?.deleted_at) continue
+                await database.daily_data.update(rowId, {
+                  metadata: {
+                    ...(current.metadata || {}),
+                    created_at: current.metadata?.created_at || now,
+                    updated_at: undoNow,
+                    deleted_at: undoNow,
+                    user_id: current.metadata?.user_id || 'default-user',
+                    version: (current.metadata?.version || 1) + 1,
+                  },
+                })
+              }
+            })
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory } }))
+            }
+          }
+
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory } }))
+          }
+          onWrite?.({
+            date,
+            subcategory,
+            action: 'added',
+            summary: prepared.summary || `Added ${prepared.toAdd.length} variant(s) to ${drawer}.`,
+            undo,
+          })
+
+          return {
+            saved: true,
+            date,
+            category: 'user',
+            subcategory,
+            drawer,
+            added_count: prepared.toAdd.length,
+            skipped_count: prepared.skipped.length,
+            added: prepared.toAdd,
+            skipped: prepared.skipped,
+          }
         }
 
         // Only trackers that already keep an entries list somewhere. Stops typos and
