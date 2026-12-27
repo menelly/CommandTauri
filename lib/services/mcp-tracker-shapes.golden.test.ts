@@ -170,7 +170,7 @@ assert('movement guide rejects string energyBefore', checkAgainstGuide('movement
   assert('diabetes day: { entries }', same(parseDiabetesRowContent({ entries: [one] })))
   assert('diabetes day: { entries } saved as text', same(parseDiabetesRowContent(JSON.stringify({ entries: [one] }))))
   assert('diabetes day: one single entry', same(parseDiabetesRowContent(one)))
-  assert('diabetes day: nothing is nothing', [null, '', {}, '{}', 'junk', { entries: [] }].every(x => parseDiabetesRowContent(x).length === 0))
+  assert('diabetes day: nothing is nothing', [null, 'null', '', {}, '{}', 'junk', { entries: [] }].every(x => parseDiabetesRowContent(x).length === 0))
 }
 // 🌤️ the guide says "leave out impact if they did not say", so the shape check may not demand it
 {

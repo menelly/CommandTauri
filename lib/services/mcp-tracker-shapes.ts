@@ -146,7 +146,7 @@ export function parseDiabetesRowContent(content: unknown): Record<string, any>[]
   if (Array.isArray(raw)) {
     return raw.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e))
   }
-  if (typeof raw === 'object') {
+  if (raw && typeof raw === 'object') { // a saved "null" is an object to JavaScript, and still nothing
     const boxed = (raw as Record<string, any>).entries
     if (Array.isArray(boxed)) return parseDiabetesRowContent(boxed)
     if (Object.keys(raw as object).length > 0) return [raw as Record<string, any>]
