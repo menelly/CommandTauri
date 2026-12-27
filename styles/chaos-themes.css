@@ -3779,3 +3779,11 @@ html body.theme-ace button .text-muted-foreground { color: #E6DBFA !important; }
 /* 🔢 The big numbers on the home page: pale blue on white in Calm ("0/4"), deep purple on deep purple in mine ("0"). */
 html body.theme-calm .text-accent:not([class*="bg-"]) { color: #1560b0 !important; }
 html body.theme-ace .text-primary:not([class*="bg-"]) { color: #C9A7FF !important; }
+
+/* 📅 Tell the browser which rooms are dark, so the parts IT draws match: the little calendar and clock in date and
+   time boxes, plain checkboxes, open dropdown lists, scrollbars. Nobody had ever told it, so it drew all of those
+   for a light page, and the calendar was black on dark purple (Ren, 2026-12-27, in Pink Goes Good With Green).
+   Every room counts as dark unless it's on the light list. ♿ Follow System follows the system. */
+body[class*="theme-"] { color-scheme: dark; }
+body.theme-light, body.theme-calm, body.theme-colorblind, body.theme-glitter, body.theme-lavender, body.theme-taupe, body.theme-chaos { color-scheme: light; }
+body.theme-accessibility { color-scheme: light dark; }
