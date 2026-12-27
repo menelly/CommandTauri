@@ -70,6 +70,12 @@ body::after {
   opacity: var(--bounce-scale) !important;
 }
 
+/* 👆 Quiet words on a button you're pointing at take the color its title has right then. They used to keep the page's
+   quiet color, which on Wicked's emerald was only 3.1:1 (seen in Ren's own screenshot, 2026-12-27). */
+.hover\:bg-accent:hover .text-muted-foreground { color: inherit; }
+/* Liberation Dawn paints its quiet words with !important, and gray on its golden hover was 1.1:1, as good as invisible */
+html body.theme-caelan .hover\:bg-accent:hover .text-muted-foreground { color: inherit !important; }
+
 /* === SELECTED BUTTON INDICATOR === */
 /* Themes with gradient buttons make default/outline look identical. */
 /* Outline buttons get a visible "unselected" style, default gets "selected". */
