@@ -17,7 +17,8 @@ import {
   describeMedicationProposal,
   applyMedicationEdit,
 } from './mcp-tracker-shapes'
-import { checkAgainstGuide, GUIDES } from './mcp-field-guide'
+import { checkAgainstGuide, fieldsThatMayBeLeftOut, GUIDES } from './mcp-field-guide'
+import { checkEntryShape } from './mcp-entry-shape'
 
 let passed = 0
 let failed = 0
@@ -160,6 +161,25 @@ assert('diabetes guide rejects out-of-range glucose', checkAgainstGuide('diabete
 assert('lines-tubes guide rejects unknown deviceType', checkAgainstGuide('lines-tubes', { deviceType: 'toaster' }).length > 0)
 assert('sleep guide accepts sparse hoursSlept', checkAgainstGuide('sleep', { hoursSlept: 7.5 }).length === 0)
 assert('movement guide rejects string energyBefore', checkAgainstGuide('movement', { energyBefore: 'high' }).length > 0)
+
+// 🩸 every shape the diabetes page itself reads, so adding a reading can never write over a day (2026-12-27)
+{
+  const one = { id: 'a', blood_glucose: 101 }
+  const same = (got: unknown) => JSON.stringify(got) === JSON.stringify([one])
+  assert('diabetes day: a bare list', same(parseDiabetesRowContent([one])))
+  assert('diabetes day: { entries }', same(parseDiabetesRowContent({ entries: [one] })))
+  assert('diabetes day: { entries } saved as text', same(parseDiabetesRowContent(JSON.stringify({ entries: [one] }))))
+  assert('diabetes day: one single entry', same(parseDiabetesRowContent(one)))
+  assert('diabetes day: nothing is nothing', [null, '', {}, '{}', 'junk', { entries: [] }].every(x => parseDiabetesRowContent(x).length === 0))
+}
+// 🌤️ the guide says "leave out impact if they did not say", so the shape check may not demand it
+{
+  const appMade = [{ impact: 4 }, { impact: 7 }, { impact: 2 }]
+  assert('weather without an impact is accepted', checkEntryShape({ weatherTypes: ['Rainy'] }, appMade, fieldsThatMayBeLeftOut('weather')).length === 0)
+  assert('an impact that is not a number is still refused', checkEntryShape({ impact: 'a lot' }, appMade, fieldsThatMayBeLeftOut('weather')).length === 1)
+  assert('a field the guide says nothing about is still asked for', checkEntryShape({}, [{ painIntensity: 4 }], fieldsThatMayBeLeftOut('weather')).length === 1)
+  assert('no guide, nothing to leave out', fieldsThatMayBeLeftOut('constructor').length === 0)
+}
 
 console.log(`\nResult: ${passed} passed, ${failed} failed\n`)
 if (failed > 0) process.exit(1)

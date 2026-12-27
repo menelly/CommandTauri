@@ -223,16 +223,18 @@ export function WeatherAnalyticsDesktop({
       })
 
       filteredWeatherEntries.forEach(e => {
-        if (e.timestamp) {
-          const date = new Date(e.timestamp)
+        const at = e.timestamp || (e.date ? `${e.date}T12:00:00` : '') // no time given: its own day still counts
+        if (at) {
+          const date = new Date(at)
           const dayName = dayNames[date.getDay()]
           weatherDayCounts[dayName] = (weatherDayCounts[dayName] || 0) + 1
         }
       })
 
       filteredAllergenEntries.forEach(e => {
-        if (e.timestamp) {
-          const date = new Date(e.timestamp)
+        const at = e.timestamp || (e.date ? `${e.date}T12:00:00` : '') // no time given: its own day still counts
+        if (at) {
+          const date = new Date(at)
           const dayName = dayNames[date.getDay()]
           allergenDayCounts[dayName] = (allergenDayCounts[dayName] || 0) + 1
         }

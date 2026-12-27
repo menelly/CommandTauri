@@ -266,6 +266,13 @@ export const GUIDES: Record<string, TrackerGuide> = {
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 /** Plain-English problems with the fields we know about. Unknown fields pass: older entries have plenty. */
+/** The fields this tracker's guide itself says to leave out when the person didn't give them. */
+export function fieldsThatMayBeLeftOut(subcategory: string): string[] {
+  const guide = Object.prototype.hasOwnProperty.call(GUIDES, subcategory) ? GUIDES[subcategory] : null
+  if (!guide) return []
+  return Object.entries(guide.fields).filter(([, rule]) => /leave out if/i.test(rule.about || '')).map(([name]) => name)
+}
+
 export function checkAgainstGuide(subcategory: string, fields: Record<string, any>): string[] {
   const guide = Object.prototype.hasOwnProperty.call(GUIDES, subcategory) ? GUIDES[subcategory] : undefined
   if (!guide) return []

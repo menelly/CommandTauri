@@ -62,6 +62,7 @@ import { celebrate } from '@/lib/particle-physics-engine'
 import { useUser } from '@/lib/contexts/user-context'
 import { isCelebrationEnabled } from '@/lib/celebration-prefs'
 import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
+import { isSameEntry, unpackTrackerEntries } from '@/lib/services/tracker-entries'
 import {
   formatWeatherSummary,
   suggestWeatherTypes,
@@ -163,18 +164,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
       try {
         const data = await getSpecificData(dateStr, CATEGORIES.TRACKER, 'environmental-allergens')
         if (data?.content) {
-          let entries = data.content
-          if (typeof entries === 'string') {
-            try {
-              entries = JSON.parse(entries)
-            } catch (e) {
-              entries = []
-            }
-          }
-          if (!Array.isArray(entries)) {
-            entries = [entries]
-          }
-          allEntries.push(...entries)
+          allEntries.push(...(unpackTrackerEntries(data.content) as AllergenData[]))
         }
       } catch (error) {
         console.error(`Error loading allergens for ${dateStr}:`, error)
@@ -200,29 +190,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
       const allergenData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens')
       console.log('📅 Loading today\'s allergen data for', formattedDate, ':', allergenData) // DEBUG
       if (allergenData?.content) {
-        console.log('📅 Raw allergen content type:', typeof allergenData.content)
-
-        // ✅ JSON PARSING: Handle string, array, and object formats
-        let entries = allergenData.content
-
-        // If it's a string, parse it
-        if (typeof entries === 'string') {
-          console.log('🔧 Parsing allergen string data for today...')
-          try {
-            entries = JSON.parse(entries)
-          } catch (e) {
-            console.error('❌ Failed to parse today\'s allergen JSON string:', e)
-            entries = []
-          }
-        }
-
-        // Ensure it's an array
-        if (!Array.isArray(entries)) {
-          entries = [entries]
-        }
-
-        console.log('📅 Today\'s final parsed allergen entries:', entries) // DEBUG
-        setAllergenEntries(entries)
+        setAllergenEntries(unpackTrackerEntries(allergenData.content) as AllergenData[])
       } else {
         console.log('📅 No allergen data found for today') // DEBUG
         setAllergenEntries([])
@@ -317,13 +285,9 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
       const existingData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'weather')
       const existingEntries = extractTrackerEntries<WeatherData>(existingData?.content)
 
-      const entryIndex = existingEntries.findIndex((entry: WeatherData) =>
-        (editingWeatherEntry.id && entry.id === editingWeatherEntry.id) ||
-        entry.timestamp === editingWeatherEntry.timestamp
-      )
-      if (entryIndex >= 0) {
-        existingEntries[entryIndex] = updatedWeatherData
-      }
+      const entryIndex = existingEntries.findIndex((entry: WeatherData) => isSameEntry(entry, editingWeatherEntry))
+      if (entryIndex < 0) throw new Error('that weather entry is not in this day any more') // never say "updated" about nothing
+      existingEntries[entryIndex] = updatedWeatherData
 
       await saveData(formattedDate, CATEGORIES.TRACKER, 'weather', { entries: existingEntries }, data.tags)
 
@@ -349,7 +313,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
       const existingData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'weather')
       const existingEntries = extractTrackerEntries<WeatherData>(existingData?.content)
       const updatedEntries = existingEntries.filter((e: WeatherData) =>
-        !((entry.id && e.id === entry.id) || e.timestamp === entry.timestamp)
+        !isSameEntry(e, entry)
       )
 
       await saveData(formattedDate, CATEGORIES.TRACKER, 'weather', { entries: updatedEntries }, [])
@@ -401,23 +365,7 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
       // Get existing entries and add new one
       const existingData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens')
       console.log('💾 Existing allergen data:', existingData) // DEBUG
-      let existingEntries = existingData?.content || []
-
-      // Parse if string
-      if (typeof existingEntries === 'string') {
-        console.log('🔧 Parsing existing allergen entries string...')
-        try {
-          existingEntries = JSON.parse(existingEntries)
-        } catch (e) {
-          console.error('❌ Failed to parse existing allergen entries for add:', e)
-          existingEntries = []
-        }
-      }
-
-      // Ensure array
-      if (!Array.isArray(existingEntries)) {
-        existingEntries = [existingEntries]
-      }
+      const existingEntries = unpackTrackerEntries(existingData?.content) // every shape this has ever been saved in
 
       const updatedEntries = [...existingEntries, allergenData]
       console.log('💾 Updated allergen entries to save:', updatedEntries) // DEBUG
@@ -475,27 +423,11 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
 
       // Update the specific entry in the array
       const existingData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens')
-      let existingEntries = existingData?.content || []
+      const existingEntries = unpackTrackerEntries(existingData?.content) // every shape this has ever been saved in
 
-      // Parse if string
-      if (typeof existingEntries === 'string') {
-        try {
-          existingEntries = JSON.parse(existingEntries)
-        } catch (e) {
-          console.error('❌ Failed to parse existing allergen entries for edit:', e)
-          existingEntries = []
-        }
-      }
-
-      // Ensure array
-      if (!Array.isArray(existingEntries)) {
-        existingEntries = [existingEntries]
-      }
-
-      const entryIndex = existingEntries.findIndex((entry: AllergenData) => entry.timestamp === editingAllergenEntry.timestamp)
-      if (entryIndex >= 0) {
-        existingEntries[entryIndex] = updatedAllergenData
-      }
+      const entryIndex = existingEntries.findIndex((entry: AllergenData) => isSameEntry(entry, editingAllergenEntry))
+      if (entryIndex < 0) throw new Error('that allergen entry is not in this day any more')
+      existingEntries[entryIndex] = updatedAllergenData
 
       await saveData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens', existingEntries, data.tags)
 
@@ -519,24 +451,9 @@ export default function WeatherEnvironmentTracker({ selectedDate = new Date() }:
   const handleDeleteAllergenEntry = async (entry: AllergenData) => {
     try {
       const existingData = await getSpecificData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens')
-      let existingEntries = existingData?.content || []
+      const existingEntries = unpackTrackerEntries(existingData?.content) // every shape this has ever been saved in
 
-      // Parse if string
-      if (typeof existingEntries === 'string') {
-        try {
-          existingEntries = JSON.parse(existingEntries)
-        } catch (e) {
-          console.error('❌ Failed to parse existing allergen entries for delete:', e)
-          existingEntries = []
-        }
-      }
-
-      // Ensure array
-      if (!Array.isArray(existingEntries)) {
-        existingEntries = [existingEntries]
-      }
-
-      const updatedEntries = existingEntries.filter((e: AllergenData) => e.timestamp !== entry.timestamp)
+      const updatedEntries = existingEntries.filter((e: AllergenData) => !isSameEntry(e, entry))
 
       await saveData(formattedDate, CATEGORIES.TRACKER, 'environmental-allergens', updatedEntries, [])
 

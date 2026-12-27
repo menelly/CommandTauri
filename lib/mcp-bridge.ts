@@ -33,7 +33,7 @@ import { getPref, setPref } from '@/lib/prefs'
 import { isDemoSandbox } from '@/lib/pwa-mode'
 import { format, parseISO, isValid } from 'date-fns'
 import { checkEntryShape } from '@/lib/services/mcp-entry-shape'
-import { checkAgainstGuide, GUIDES } from '@/lib/services/mcp-field-guide'
+import { checkAgainstGuide, fieldsThatMayBeLeftOut, GUIDES } from '@/lib/services/mcp-field-guide'
 import { applyEntryEdit, NOT_EDITABLE_SUBCATEGORIES } from '@/lib/services/mcp-entry-edit'
 import {
   canonicalizeTrackerRow,
@@ -271,7 +271,7 @@ export async function answerMcpRequest(
             .filter((e): e is Record<string, any> => e !== null)
 
           const shapeProblems = [
-            ...checkEntryShape(entry as Record<string, any>, existingEntries),
+            ...checkEntryShape(entry as Record<string, any>, existingEntries, fieldsThatMayBeLeftOut(rowSpec.subcategory)),
             ...checkAgainstGuide(rowSpec.subcategory, entry as Record<string, any>),
           ]
           if (shapeProblems.length > 0) {
@@ -552,7 +552,7 @@ export async function answerMcpRequest(
         // a level showed up as "🌈 /10". Now a number field the app always fills in must be
         // a number, or an explicit null ("not recorded"); otherwise nothing is saved.
         const shapeProblems = [
-          ...checkEntryShape(entry as Record<string, any>, sameTracker.flatMap(r => entriesOfForTracker(r.content, category, subcategory) || [])),
+          ...checkEntryShape(entry as Record<string, any>, sameTracker.flatMap(r => entriesOfForTracker(r.content, category, subcategory) || []), category === 'tracker' ? fieldsThatMayBeLeftOut(subcategory) : []),
           ...(category === 'tracker' ? checkAgainstGuide(subcategory, entry as Record<string, any>) : []),
         ]
         if (shapeProblems.length > 0) {

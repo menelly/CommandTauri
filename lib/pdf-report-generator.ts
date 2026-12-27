@@ -1197,11 +1197,13 @@ export function generateMedicalReport(data: ReportData): Blob {
     }
     if (stopped.length && isDoctor) {
       w.subSection(`Discontinued (${stopped.length})`)
-      for (const m of stopped.slice(0, 20)) {
+      const newestStopFirst = [...stopped].sort((a: any, b: any) => String(b.dateStopped || '').localeCompare(String(a.dateStopped || '')))
+      for (const m of newestStopFirst.slice(0, 20)) {
         const reason = m.discontinuedReason ? ` — stopped: ${m.discontinuedReason}` : ''
         const when = m.dateStopped ? ` (${m.dateStopped})` : ''
         w.body(`${nameOf(m)}${m.dose ? ` — ${m.dose}` : ''}${when}${reason}`)
       }
+      if (stopped.length > 20) w.body(`…and ${stopped.length - 20} more stopped earlier.`)
     }
   }
 
@@ -2376,7 +2378,12 @@ export function generateMedicalReport(data: ReportData): Blob {
           const word = impactWord(e.impact)
           if (word) impact[word] = (impact[word] || 0) + 1
         }
-        w.body(`${plural(wx.length, 'weather log')}. Conditions: ${tn(types)}. Reported symptom impact: ${tn(impact)}.`)
+        // an answer nobody gave prints nothing, not "Reported symptom impact: ."
+        w.body([
+          `${plural(wx.length, 'weather log')}.`,
+          Object.keys(types).length ? `Conditions: ${tn(types)}.` : '',
+          Object.keys(impact).length ? `Reported symptom impact: ${tn(impact)}.` : '',
+        ].filter(Boolean).join(' '))
       }
       if (allg.length) {
         const types: Record<string, number> = {}, sev: Record<string, number> = {}

@@ -44,11 +44,16 @@ export function expectedNumericFields(existing: any[]): string[] {
     .sort()
 }
 
-/** Plain-English problems with a new entry; empty means it matches the tracker's shape. */
-export function checkEntryShape(entry: Record<string, any>, existing: any[]): string[] {
+/**
+ * Plain-English problems with a new entry; empty means it matches the tracker's shape.
+ * `mayLeaveOut`: fields this tracker's own guide says to leave out when the person didn't say. Asking for one of
+ * those anyway made the two rules argue, and a day of weather was refused for having no "impact" (Lumen, 2026-12-27).
+ */
+export function checkEntryShape(entry: Record<string, any>, existing: any[], mayLeaveOut: string[] = []): string[] {
   const problems: string[] = []
   for (const field of expectedNumericFields(existing)) {
     if (!(field in entry)) {
+      if (mayLeaveOut.includes(field)) continue
       problems.push(
         `"${field}" is missing. Every entry the app made in this tracker has it as a number. ` +
         `Add it if the user told you the number; if they didn't, send "${field}": null so it shows as "not recorded". Never guess a number.`,

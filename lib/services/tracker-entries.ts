@@ -36,3 +36,14 @@ export function unpackTrackerEntries(content: unknown): any[] {
   if (typeof c.entries === 'string') return unpackTrackerEntries(c.entries)
   return Object.keys(c).length ? [c] : []
 }
+
+/**
+ * Is this the very entry the person pressed edit or delete on? By id when both have one; by its time only when
+ * both really have a time. "No time" is not a match: two entries an AI helper added on one day both had no time,
+ * so deleting one used to delete them both (Lumen, 2026-12-27).
+ */
+export function isSameEntry(a: any, b: any): boolean {
+  if (!a || !b) return false
+  if (a.id && b.id) return a.id === b.id
+  return Boolean(a.timestamp) && a.timestamp === b.timestamp
+}

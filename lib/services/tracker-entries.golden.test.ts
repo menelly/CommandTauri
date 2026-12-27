@@ -10,7 +10,7 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { unpackTrackerEntries } from './tracker-entries'
+import { isSameEntry, unpackTrackerEntries } from './tracker-entries'
 
 let pass = 0, fail = 0
 function check(cond: boolean, label: string) {
@@ -49,6 +49,15 @@ check(same(unpackTrackerEntries([a, null, 'x', 3, b]), [a, b]), 'nulls and non-o
     /const nights: any\[\] = gatherEntries\(/.test(pdf),
     'Doctor PDF sleep section unpacks every shape (no longer one object per row only)')
   check(/unpackTrackerEntries\(/.test(pdf), 'gatherEntries itself uses the shared safety net')
+}
+
+{
+  // two entries an AI helper added on one day: ids, no times (Lumen, 2026-12-27)
+  const a = { id: 'weather-ai-1' }, b = { id: 'weather-ai-2' }
+  check([a, b].filter(e => !isSameEntry(e, a)).length === 1, 'deleting one of two entries without a time leaves the other')
+  check(isSameEntry({ timestamp: 't1' }, { timestamp: 't1' }) && !isSameEntry({ timestamp: 't1' }, { timestamp: 't2' }), 'old entries without an id still match by their time')
+  check(!isSameEntry({ id: 'x', timestamp: 't1' }, { id: 'y', timestamp: 't1' }), 'two ids at the same moment are two entries')
+  check(!isSameEntry({}, {}) && !isSameEntry(null, undefined), 'nothing to go on is never a match')
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed`)

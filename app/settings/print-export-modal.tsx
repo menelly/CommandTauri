@@ -26,6 +26,7 @@ import { useToast } from "@/hooks/use-toast"
 import { generateMedicalReport } from "@/lib/pdf-report-generator"
 import { isDisabilityRow, isEmploymentRow, isMissedWorkRow, withoutTags } from "@/lib/services/report-facts"
 import { unpackTrackerEntries } from "@/lib/services/tracker-entries"
+import { medicationsForReport } from "@/lib/services/report-medications"
 import { loadDiabetesRange } from "@/modules/trackers/body/diabetes/diabetes-days"
 import { MY_VARIANTS_SUBCATEGORY } from "@/lib/genetics/variant-types"
 import { normalizePainScale, PAIN_SCALE_SUBCATEGORY } from "@/lib/services/pain-scale"
@@ -307,7 +308,12 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   // Scan for available tags when entering step 2
   useEffect(() => {
     if (step === 2) {
-      getDateRange(dateRangeStart, dateRangeEnd, 'tracker').then(records => {
+      // 🩸 diabetes lives on its own shelf ('health'), so its tags need their own look, or they can't be left out
+      Promise.all([
+        getDateRange(dateRangeStart, dateRangeEnd, 'tracker'),
+        loadDiabetesRange(dateRangeStart, dateRangeEnd),
+      ]).then(([rows, diabetes]) => {
+        const records = [...rows.filter((r: any) => !r?.metadata?.deleted_at), { content: { entries: diabetes } }]
         const tagSet = new Set<string>()
         for (const r of records) {
           {
@@ -422,33 +428,8 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
         if (missedWork.length || employment.length || applications.length) workData = { missedWork, employment, applications }
       }
 
-      // Medications (category 'tracker', subcategory medications-<id>) — current +
-      // discontinued regimen for the Medications section. From MANAGE (CHA-246).
-      // Dedupe: a med edited on multiple days yields multiple dated records under the
-      // SAME medications-<id> key → keep the latest per id; then drop any remaining
-      // identical name+dose+schedule duplicates so the regimen isn't listed twice.
-      const medById = new Map<string, any>()
-      for (const r of (allTrackerData || [])) {
-        if (!r.subcategory?.startsWith('medications-')) continue
-        // Honor soft-deletes: a med deleted in-app is tombstoned with
-        // metadata.deleted_at (use-medication-tracker filters the same way). The
-        // export was NOT checking this, so deleted meds resurrected into the PDF
-        // — a "ghost dose" the user couldn't see to re-delete, AND a delete-means-
-        // delete violation in a doc that goes to a doctor/attorney. Skip them.
-        if (r.metadata?.deleted_at) continue
-        const prev = medById.get(r.subcategory)
-        if (!prev || String(r.date || '') >= String(prev.date || '')) medById.set(r.subcategory, r)
-      }
-      const seenMed = new Set<string>()
-      const medications = Array.from(medById.values())
-        .map((r: any) => typeof r.content === 'string' ? JSON.parse(r.content) : r.content)
-        .filter(Boolean)
-        .filter((m: any) => {
-          const key = `${(m.brandName || m.genericName || '').toLowerCase()}|${m.dose || ''}|${m.time || ''}|${m.active}`
-          if (seenMed.has(key)) return false
-          seenMed.add(key)
-          return true
-        })
+      // 💊 Medications: every one of them, NOT just the ones added inside the report's dates (report-medications.ts)
+      const medications = medicationsForReport(await getAllCategoryData(CATEGORIES.TRACKER))
 
       // Appointments (category 'user', subcategory appointment-plan-/appointment-review-)
       // — attendance evidence for SSDI care-engagement. From MANAGE (CHA-246).

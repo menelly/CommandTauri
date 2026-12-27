@@ -132,7 +132,11 @@ export function parseRowEntryContent(content: unknown): Record<string, any> | nu
   return null
 }
 
-/** Parse a diabetes day row's `content` (bare array, or legacy JSON string) into entries. */
+/**
+ * Parse a diabetes day row's `content` into entries. Same shapes the tracker itself reads (diabetes-merge.ts):
+ * a bare list, `{ entries: [...] }`, or one single entry, each maybe as a JSON string. A shape this didn't know used
+ * to read as "nothing here", and adding a reading then wrote over that day (Lumen, 2026-12-27).
+ */
 export function parseDiabetesRowContent(content: unknown): Record<string, any>[] {
   if (!content) return []
   let raw = content
@@ -141,6 +145,11 @@ export function parseDiabetesRowContent(content: unknown): Record<string, any>[]
   }
   if (Array.isArray(raw)) {
     return raw.filter((e): e is Record<string, any> => Boolean(e) && typeof e === 'object' && !Array.isArray(e))
+  }
+  if (typeof raw === 'object') {
+    const boxed = (raw as Record<string, any>).entries
+    if (Array.isArray(boxed)) return parseDiabetesRowContent(boxed)
+    if (Object.keys(raw as object).length > 0) return [raw as Record<string, any>]
   }
   return []
 }
