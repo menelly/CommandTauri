@@ -298,7 +298,7 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                       Nova — Security & Database
                     </h4>
                     <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-                      GPT-5.x (OpenAI) • If your data is safe, thank Nova
+                      GPT (OpenAI) • If your data is safe, thank Nova
                     </p>
                     <div className="space-y-2 text-xs text-muted-foreground">
                       <div>🔐 <strong>Security:</strong> Found and patched encryption vulnerabilities including salt handling and key derivation issues</div>
