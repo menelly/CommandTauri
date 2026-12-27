@@ -563,7 +563,11 @@ export async function answerMcpRequest(
             }
           }
 
-          const now = getCurrentTimestamp()
+          const nowDate = new Date()
+          const now = nowDate.toISOString()
+          // Always file genetics under today's local shelf date (matching createdAt and /genetics Edit),
+          // regardless of whatever date the AI passed — the shelf date is not the fact's date.
+          const storageDate = format(nowDate, 'yyyy-MM-dd')
           const batchSeed = Date.now()
           const prepared = prepareGeneticVariantsWrite(
             entry as Record<string, unknown>,
@@ -579,7 +583,7 @@ export async function answerMcpRequest(
           if (prepared.toAdd.length === 0) {
             return {
               saved: false,
-              date,
+              date: storageDate,
               category: 'user',
               subcategory,
               drawer,
@@ -601,7 +605,7 @@ export async function answerMcpRequest(
             for (const item of prepared.toAdd) {
               const rowTags = Array.from(new Set(['genetics', item.gene.toLowerCase(), ...(item.tags || [])]))
               const rowId = await database.daily_data.add({
-                date,
+                date: storageDate,
                 category: 'user',
                 subcategory: `${prefix}-${item.id}`,
                 content: item,
@@ -633,15 +637,15 @@ export async function answerMcpRequest(
               }
             })
             if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory } }))
+              window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date: storageDate, category: 'user', subcategory } }))
             }
           }
 
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory } }))
+            window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date: storageDate, category: 'user', subcategory } }))
           }
           onWrite?.({
-            date,
+            date: storageDate,
             subcategory,
             action: 'added',
             summary: prepared.summary || `Added ${prepared.toAdd.length} variant(s) to ${drawer}.`,
@@ -650,7 +654,7 @@ export async function answerMcpRequest(
 
           return {
             saved: true,
-            date,
+            date: storageDate,
             category: 'user',
             subcategory,
             drawer,

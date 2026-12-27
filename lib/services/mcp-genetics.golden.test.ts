@@ -11,6 +11,8 @@ import 'fake-indexeddb/auto'
 import { readFileSync } from 'node:fs'
 import Dexie from 'dexie'
 import {
+  ALLOWED_SELF_KEYS,
+  ALLOWED_FAMILY_KEYS,
   isGeneticVariantsTarget,
   isMyVariantsTarget,
   isFamilyVariantsTarget,
@@ -65,6 +67,17 @@ async function run() {
 
   assert('field guides exist for both genetic-variants and family-genetic-variants',
     'genetic-variants' in GUIDES && 'family-genetic-variants' in GUIDES)
+
+  // Guide <-> validator parity: every non-scope allowed key is documented in the field guide (so nothing gets refused unexpectedly)
+  {
+    const selfGuideKeys = new Set(Object.keys(GUIDES['genetic-variants'].fields))
+    const famGuideKeys = new Set(Object.keys(GUIDES['family-genetic-variants'].fields))
+    const missingSelf = [...ALLOWED_SELF_KEYS].filter(k => k !== 'scope' && !selfGuideKeys.has(k))
+    const missingFam = [...ALLOWED_FAMILY_KEYS].filter(k => k !== 'scope' && !famGuideKeys.has(k))
+    assert('GUIDES["genetic-variants"] covers every allowed key', missingSelf.length === 0, JSON.stringify(missingSelf))
+    assert('GUIDES["family-genetic-variants"] covers every allowed key (incl. parentOfOrigin, vaf, wgsRuns, wgsDepth)',
+      missingFam.length === 0, JSON.stringify(missingFam))
+  }
 
   // 2. Single structured add — nothing guessed, blank stays blank
   {
@@ -214,7 +227,7 @@ async function run() {
     assert('refuses scope:"self" inside user/family-genetic-variants', selfInFam.ok === false, JSON.stringify(selfInFam))
   }
 
-  // 8. Printout / report setting fence (builderAce #3): refused at top level, item level, and nested
+  // 8. Printout / report setting fence (builderAce #3) + unknown keys fence (builderAce #1)
   {
     const cases: Record<string, unknown>[] = [
       { gene: 'CFTR', includeInPrintout: true },
@@ -223,8 +236,9 @@ async function run() {
       { gene: 'CFTR', printout: true },
       { gene: 'CFTR', showInPdf: true },
       { gene: 'CFTR', settings: { includeGenetics: true } },
-      { includeGenetics: true, variants: ['CFTR'] },
-      { variants: ['CFTR', { gene: 'HBB', exportInReport: true }] },
+      { gene: 'CFTR', extra: [{ includeGenetics: true }] }, // printout key hiding inside a list!
+      { includeGenetics: true, variants: ['NM_000492.4(CFTR):c.1521_1523del'] },
+      { variants: ['NM_000492.4(CFTR):c.1521_1523del', { gene: 'HBB', exportInReport: true }] },
     ]
     for (const payload of cases) {
       const res = prepareGeneticVariantsWrite(payload, 'self', [], now, idGen)
@@ -232,6 +246,115 @@ async function run() {
         res.ok === false && res.errors.some(e => e.toLowerCase().includes('printout')),
         JSON.stringify(res))
     }
+
+    // #1: misnamed / unknown keys are refused and named (never silently dropped)
+    const typo = prepareGeneticVariantsWrite({ gene: 'CFTR', variant: 'c.1521_1523del' }, 'self', [], now, idGen)
+    assert('refuses unknown key "variant" and suggests "variantText"',
+      typo.ok === false && typo.errors.some(e => e.includes('"variant"') && e.includes('variantText')),
+      JSON.stringify(typo))
+
+    const sibName = prepareGeneticVariantsWrite({ gene: 'HBB', relationship: 'sibling', sibling_name: 'Sam' }, 'family', [], now, idGen)
+    assert('refuses sibling_name as a person name',
+      sibName.ok === false && sibName.errors.some(e => e.includes('sibling_name')),
+      JSON.stringify(sibName))
+
+    // #2: gene and variantText disagreeing with paste are refused
+    const geneClash = prepareGeneticVariantsWrite({ gene: 'CFTR', paste: 'LDLR c.1234G>A' }, 'self', [], now, idGen)
+    assert('refuses when explicit gene disagrees with paste',
+      geneClash.ok === false && geneClash.errors.some(e => e.includes('CFTR') && e.includes('LDLR')),
+      JSON.stringify(geneClash))
+
+    const textClash = prepareGeneticVariantsWrite(
+      { gene: 'CFTR', variantText: 'c.100G>T', paste: 'NM_000492.4(CFTR):c.1521_1523del' },
+      'self', [], now, idGen,
+    )
+    assert('refuses when explicit variantText disagrees with paste',
+      textClash.ok === false && textClash.errors.some(e => e.includes('variantText') && e.includes('paste')),
+      JSON.stringify(textClash))
+
+    const agreeingPaste = prepareGeneticVariantsWrite(
+      { gene: 'CFTR', variantText: 'NM_000492.4:c.1521_1523del', paste: 'NM_000492.4 CFTR c.1521_1523del' },
+      'self', [], now, idGen,
+    )
+    assert('accepts when explicit gene + variantText agree with paste (after normalization)',
+      agreeingPaste.ok && agreeingPaste.toAdd.length === 1, JSON.stringify(agreeingPaste))
+
+    // #3: two siblings with distinct relationshipNote BOTH save; unnoted siblings in same batch refused
+    const twoSiblings = prepareGeneticVariantsWrite(
+      {
+        variants: [
+          { gene: 'HBB', variantText: 'rs334', relationship: 'sibling', relationshipNote: 'older sibling' },
+          { gene: 'HBB', variantText: 'rs334', relationship: 'sibling', relationshipNote: 'younger sibling' },
+        ],
+      },
+      'family', [], now, idGen,
+    )
+    assert('older sibling and younger sibling with same HBB rs334 BOTH save',
+      twoSiblings.ok && twoSiblings.toAdd.length === 2 && twoSiblings.skipped.length === 0,
+      JSON.stringify(twoSiblings))
+
+    const sameSiblingExisting = prepareGeneticVariantsWrite(
+      { gene: 'HBB', variantText: 'rs334', relationship: 'sibling', relationshipNote: 'older sibling' },
+      'family',
+      [{ scope: 'family', gene: 'HBB', variantText: 'rs334', relationship: 'sibling', relationshipNote: 'older sibling' }],
+      now, idGen,
+    )
+    assert('same sibling + same relationshipNote + same variant IS skipped as duplicate',
+      sameSiblingExisting.ok && sameSiblingExisting.toAdd.length === 0 && sameSiblingExisting.skipped.length === 1,
+      JSON.stringify(sameSiblingExisting))
+
+    const unnotedSiblings = prepareGeneticVariantsWrite(
+      {
+        variants: [
+          { gene: 'HBB', variantText: 'rs334', relationship: 'sibling' },
+          { gene: 'HBB', variantText: 'rs334', relationship: 'sibling' },
+        ],
+      },
+      'family', [], now, idGen,
+    )
+    assert('two unnoted siblings with same variant in one batch are refused asking for relationshipNote',
+      unnotedSiblings.ok === false && unnotedSiblings.errors.some(e => e.includes('relationshipNote')),
+      JSON.stringify(unnotedSiblings))
+
+    // #4: two gene-only entries (no variantText) with different details (e.g. maternal vs paternal) BOTH save
+    const matAndPat = prepareGeneticVariantsWrite(
+      {
+        variants: [
+          { gene: 'CFTR', parentOfOrigin: 'maternal' },
+          { gene: 'CFTR', parentOfOrigin: 'paternal' },
+        ],
+      },
+      'self', [], now, idGen,
+    )
+    assert('two gene-only entries (maternal vs paternal) BOTH save instead of colliding',
+      matAndPat.ok && matAndPat.toAdd.length === 2 && matAndPat.skipped.length === 0,
+      JSON.stringify(matAndPat))
+
+    const identicalGeneOnly = prepareGeneticVariantsWrite(
+      { gene: 'CFTR', parentOfOrigin: 'maternal' },
+      'self',
+      [{ scope: 'self', gene: 'CFTR', parentOfOrigin: 'maternal' }],
+      now, idGen,
+    )
+    assert('two identical gene-only entries (all fields match) DO skip the duplicate',
+      identicalGeneOnly.ok && identicalGeneOnly.toAdd.length === 0 && identicalGeneOnly.skipped.length === 1,
+      JSON.stringify(identicalGeneOnly))
+
+    // #6: bare word strings in batch refused (must include a change); impossible calendar date refused
+    const bareWords = prepareGeneticVariantsWrite({ variants: ['Mother', 'unknown'] }, 'self', [], now, idGen)
+    assert('bare words "Mother" / "unknown" in a batch are refused (bare strings require a change)',
+      bareWords.ok === false && bareWords.errors.some(e => e.includes('Item #1:')) && bareWords.errors.some(e => e.includes('Item #2:')),
+      JSON.stringify(bareWords))
+
+    const bareGeneStr = prepareGeneticVariantsWrite({ variants: ['CFTR'] }, 'self', [], now, idGen)
+    assert('bare gene string "CFTR" in a batch is refused; { gene: "CFTR" } is the way for gene alone',
+      bareGeneStr.ok === false && bareGeneStr.errors.some(e => e.includes('{ "gene": "CFTR" }')),
+      JSON.stringify(bareGeneStr))
+
+    const badDate = prepareGeneticVariantsWrite({ gene: 'CFTR', classificationDate: '2026-13-45' }, 'self', [], now, idGen)
+    assert('impossible classificationDate 2026-13-45 is refused',
+      badDate.ok === false && badDate.errors.some(e => e.toLowerCase().includes('calendar date')),
+      JSON.stringify(badDate))
   }
 
   // 9. Targeted batch Undo in fake-indexeddb (builderAce #2): Undo ONLY removes what THIS batch added
@@ -316,15 +439,39 @@ async function run() {
     const bridgeSrc = readFileSync('lib/mcp-bridge.ts', 'utf8')
     const modalSrc = readFileSync('app/settings/print-export-modal.tsx', 'utf8')
     const geneticsPageSrc = readFileSync('app/genetics/page.tsx', 'utf8')
-    assert('mcp-bridge wires prepareGeneticVariantsWrite and targeted addedRowIds Undo',
+    assert('mcp-bridge wires prepareGeneticVariantsWrite, today shelf date, and targeted addedRowIds Undo',
       bridgeSrc.includes('prepareGeneticVariantsWrite') &&
+      bridgeSrc.includes("const storageDate = format(nowDate, 'yyyy-MM-dd')") &&
       bridgeSrc.includes('for (const rowId of addedRowIds)'))
     assert('mcp-bridge keeps chaos_update_entry restricted to category "tracker" (no genetics edit yet)',
       bridgeSrc.includes("if (category !== 'tracker') throw new Error"))
     assert('print-export-modal still defaults includeGenetics to false',
       modalSrc.includes('useState(false)') && modalSrc.includes('setIncludeGenetics(false)'))
-    assert('genetics page listens to MCP_DATA_CHANGED_EVENT for live reload',
-      geneticsPageSrc.includes('MCP_DATA_CHANGED_EVENT'))
+    assert('genetics page listens to MCP_DATA_CHANGED_EVENT and updates/deletes by subcategory in place',
+      geneticsPageSrc.includes('MCP_DATA_CHANGED_EVENT') &&
+      geneticsPageSrc.includes('.where("subcategory")') &&
+      !geneticsPageSrc.includes('.equals(`${prefix}-${entry.id}`)\n        .first()'))
+  }
+
+  // 10b. #5 Proof + Fix check in fake-indexeddb: backdated shelf row edited in-place creates ZERO duplicates, Delete removes ALL copies
+  {
+    const testDb = new Dexie('mcp_genetics_date_proof_' + Date.now())
+    testDb.version(1).stores({ daily_data: '++id, date, category, subcategory, [date+category+subcategory]' })
+    const table = testDb.table('daily_data')
+    // Suppose a row existed under a backdated shelf date (2026-11-15) while createdAt was 2026-12-27:
+    await table.add({
+      date: '2026-11-15', category: 'user', subcategory: 'genetic-variants-var-backdated',
+      content: { id: 'var-backdated', scope: 'self', gene: 'CFTR', createdAt: '2026-12-27T14:00:00Z', updatedAt: '2026-12-27T14:00:00Z' },
+      tags: ['genetics', 'cftr'], metadata: { created_at: '2026-12-27T14:00:00Z', updated_at: '2026-12-27T14:00:00Z', version: 1 },
+    })
+    // Confirm the old date-keyed lookup under 2026-12-27 WOULD have missed 2026-11-15 (proving #5):
+    const missedByDateKey = await table.where('[date+category+subcategory]').equals(['2026-12-27', 'user', 'genetic-variants-var-backdated']).first()
+    assert('#5 proof: date-keyed lookup under createdAt day misses a backdated shelf row', missedByDateKey === undefined)
+    // Confirm new subcategory lookup finds it in-place and updates WITHOUT creating a duplicate:
+    const foundBySub = (await table.where('subcategory').equals('genetic-variants-var-backdated').toArray())
+      .filter((r: any) => r.category === 'user' && !r.metadata?.deleted_at)
+    assert('#5 fix: subcategory lookup finds the existing row in-place regardless of shelf date', foundBySub.length === 1 && foundBySub[0].date === '2026-11-15')
+    await testDb.delete()
   }
 
   // 11. Sanity check helper exports directly

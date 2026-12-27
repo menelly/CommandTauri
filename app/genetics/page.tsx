@@ -264,15 +264,58 @@ export default function GeneticsPage() {
       updatedAt: now,
     }
     const prefix = scope === "self" ? MY_VARIANTS_SUBCATEGORY : FAMILY_VARIANTS_SUBCATEGORY
-    const storageDate = editing?.createdAt
-      ? formatDateForStorage(new Date(editing.createdAt))
-      : formatDateForStorage(new Date())
+    const rowSubcategory = `${prefix}-${id}`
+    const rowTags = ["genetics", fullEntry.gene.toLowerCase()]
 
     try {
-      await saveData(storageDate, CATEGORIES.USER, `${prefix}-${id}`, fullEntry, [
-        "genetics",
-        fullEntry.gene.toLowerCase(),
-      ])
+      if (editing) {
+        // Update IN PLACE by subcategory (date-agnostic, like CHA-273 meds), so editing a variant
+        // saved under a different shelf date can never spawn a duplicate copy.
+        const database = getDB()
+        const existingRows = (await database.daily_data
+          .where("subcategory")
+          .equals(rowSubcategory)
+          .toArray())
+          .filter(r => r.category === CATEGORIES.USER && !r.metadata?.deleted_at)
+        if (existingRows.length > 0) {
+          existingRows.sort((a, b) =>
+            String(a.metadata?.created_at || "").localeCompare(String(b.metadata?.created_at || "")) ||
+            (a.id ?? 0) - (b.id ?? 0),
+          )
+          const [canonical, ...dupes] = existingRows
+          await database.daily_data.update(canonical.id!, {
+            content: fullEntry,
+            tags: rowTags,
+            metadata: {
+              ...(canonical.metadata ?? {}),
+              created_at: canonical.metadata?.created_at ?? now,
+              updated_at: now,
+              user_id: canonical.metadata?.user_id ?? "default-user",
+              version: (canonical.metadata?.version ?? 1) + 1,
+            },
+          })
+          for (const dupe of dupes) {
+            if (dupe.id != null) {
+              await database.daily_data.update(dupe.id, {
+                metadata: {
+                  ...(dupe.metadata ?? {}),
+                  created_at: dupe.metadata?.created_at ?? now,
+                  updated_at: now,
+                  deleted_at: now,
+                  version: (dupe.metadata?.version ?? 1) + 1,
+                },
+              })
+            }
+          }
+        } else {
+          const storageDate = editing.createdAt
+            ? formatDateForStorage(new Date(editing.createdAt))
+            : formatDateForStorage(new Date())
+          await saveData(storageDate, CATEGORIES.USER, rowSubcategory, fullEntry, rowTags)
+        }
+      } else {
+        await saveData(formatDateForStorage(new Date()), CATEGORIES.USER, rowSubcategory, fullEntry, rowTags)
+      }
       setModalOpen(false)
       setEditing(null)
       if (prefilledFromSearch && !editing) {
@@ -294,19 +337,24 @@ export default function GeneticsPage() {
     const prefix = entry.scope === "self" ? MY_VARIANTS_SUBCATEGORY : FAMILY_VARIANTS_SUBCATEGORY
     try {
       const database = getDB()
-      const record = await database.daily_data
+      // Soft-delete EVERY copy matching this variant's subcategory so no duplicate can linger.
+      const records = await database.daily_data
         .where("subcategory")
         .equals(`${prefix}-${entry.id}`)
-        .first()
-      if (record && record.id != null) {
-        await database.daily_data.update(record.id, {
-          metadata: {
-            ...(record.metadata ?? {}),
-            created_at: record.metadata?.created_at ?? getCurrentTimestamp(),
-            updated_at: getCurrentTimestamp(),
-            deleted_at: getCurrentTimestamp(),
-          },
-        })
+        .toArray()
+      const delNow = getCurrentTimestamp()
+      for (const record of records) {
+        if (record.category === CATEGORIES.USER && record.id != null && !record.metadata?.deleted_at) {
+          await database.daily_data.update(record.id, {
+            metadata: {
+              ...(record.metadata ?? {}),
+              created_at: record.metadata?.created_at ?? delNow,
+              updated_at: delNow,
+              deleted_at: delNow,
+              version: (record.metadata?.version ?? 1) + 1,
+            },
+          })
+        }
       }
       await loadAll()
       toast({

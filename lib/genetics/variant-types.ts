@@ -341,6 +341,14 @@ export function labelFor<T extends string>(
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+export function isValidIsoCalendarDate(s: string): boolean {
+  if (!ISO_DATE_RE.test(s)) return false
+  const [y, m, d] = s.split('-').map(Number)
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
 export function validateVariantDraft(draft: Partial<GeneticVariantEntry>): string[] {
   const errors: string[] = []
   if (!draft.gene || !normalizeGeneSymbol(draft.gene)) {
@@ -349,8 +357,8 @@ export function validateVariantDraft(draft: Partial<GeneticVariantEntry>): strin
   if (draft.scope === 'family' && !draft.relationship) {
     errors.push('Select a biological relationship for a family variant.')
   }
-  if (draft.classificationDate && !ISO_DATE_RE.test(draft.classificationDate)) {
-    errors.push('Classification date must be YYYY-MM-DD.')
+  if (draft.classificationDate && !isValidIsoCalendarDate(draft.classificationDate)) {
+    errors.push('Classification date must be a real YYYY-MM-DD calendar date.')
   }
   if (draft.wgsRuns !== undefined) {
     if (

@@ -9,13 +9,18 @@
  *   • Two completely separate drawers: `user/genetic-variants` (self) and
  *     `user/family-genetic-variants` (family). They NEVER mix.
  *   • Family entries require a biological `relationship` and NEVER accept a person's name.
- *   • Refuses ANY entry carrying a printout / report setting — genetics stay off printouts
- *     by default and an AI can never flip that switch.
+ *   • Refuses ANY entry carrying a printout / report setting (including inside arrays or
+ *     nested objects) — genetics stay off printouts by default and an AI can never flip that switch.
+ *   • Refuses unknown keys so typos like `{ variant: "c.123G>A" }` or sneaky fields like
+ *     `sibling_name` are never silently dropped.
+ *   • Refuses disagreement when explicit `gene` or `variantText` contradicts `paste`.
  *   • Single variant OR batch (`{ variants: [...] }`) in one call; ALL items are validated
  *     BEFORE a single row is written (never half a list).
- *   • Gene symbol is required; nothing else is ever guessed (blank stays blank).
+ *   • Bare strings in a batch must include a change (e.g. `"NM_000492.4(CFTR):c.1521_1523del"`);
+ *     use `{ gene: "CFTR" }` for a gene alone so words like `"Mother"` or `"unknown"` never become genes.
  *   • Variants already present in the target drawer (or repeated within the same batch)
- *     are skipped and named, never doubled.
+ *     are skipped and named, never doubled — respecting `relationshipNote` for multi-person
+ *     relationships (`sibling`, `child`, etc.) and full-field comparison when `variantText` is absent.
  *   • One calm summary notice at the end naming both added and skipped counts.
  */
 
@@ -77,8 +82,37 @@ const VALID_INHERITANCE = new Set<string>(INHERITANCE_OPTIONS.map(o => o.value))
 const VALID_RELATIONSHIP = new Set<string>(RELATIONSHIP_OPTIONS.map(o => o.value))
 const VALID_FAMILY_TESTED = new Set<string>(['tested', 'inferred', 'unknown'])
 
+/** Biological relationships that can refer to more than one person (need `relationshipNote` to disambiguate). */
+const SINGLE_PERSON_RELATIONSHIPS = new Set<string>(['mother', 'father'])
+
 const EXPLICIT_GENE_RE = /^[A-Za-z][A-Za-z0-9-]{0,19}$/
 const FAMILY_ONLY_FIELDS = ['relationship', 'relationshipNote', 'familyTested', 'familySharesSymptoms'] as const
+
+const ALLOWED_COMMON_KEYS = [
+  'scope',
+  'gene',
+  'paste',
+  'variantText',
+  'zygosity',
+  'vafOrHeteroplasmyPct',
+  'parentOfOrigin',
+  'classification',
+  'classifiedBy',
+  'classificationDate',
+  'sourceOrPlatform',
+  'evidenceTypes',
+  'wgsRuns',
+  'wgsDepth',
+  'evidenceNotes',
+  'inheritanceMode',
+  'pathways',
+  'associatedSymptoms',
+  'notes',
+  'tags',
+] as const
+
+export const ALLOWED_SELF_KEYS = new Set<string>(ALLOWED_COMMON_KEYS)
+export const ALLOWED_FAMILY_KEYS = new Set<string>([...ALLOWED_COMMON_KEYS, ...FAMILY_ONLY_FIELDS])
 
 const FORBIDDEN_PRINTOUT_KEY_RE =
   /^(?:includeInPrintout|includeOnPrintout|includeInReport|includeGenetics|includeOnReport|includeInPdf|includeOnPdf|printout|showOnPrintout|showInReport|showInPdf|exportInReport|exportOnPrintout|reportIncluded|allowPrintout|printInReport|includeInExport|exportGenetics|pdfExport)$/i
@@ -86,18 +120,25 @@ const FORBIDDEN_PRINTOUT_SUBSTR_RE =
   /printout|include.?genetics|include.?in.?report|include.?on.?report|include.?in.?pdf|include.?on.?pdf|show.?in.?report|show.?in.?pdf|export.?report|export.?genetics|show.?on.?print|report.?setting|print.?setting/i
 
 const FORBIDDEN_NAME_KEY_RE =
-  /^(?:name|personName|relativeName|familyMemberName|memberName|firstName|lastName|fullName|givenName|surname|patientName)$/i
+  /^(?:name|person_?name|relative_?name|family_?(?:member_?)?name|member_?name|sibling_?name|mother_?name|father_?name|child_?name|first_?name|last_?name|full_?name|given_?name|surname|patient_?name)$/i
 
 function findForbiddenKeys(
-  obj: Record<string, unknown>,
+  value: unknown,
   matcher: (key: string) => boolean,
   depth = 0,
 ): string[] {
+  if (!value || typeof value !== 'object' || depth > 4) return []
   const hits: string[] = []
-  for (const [k, v] of Object.entries(obj)) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      hits.push(...findForbiddenKeys(item, matcher, depth + 1))
+    }
+    return hits
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (matcher(k)) hits.push(k)
-    if (depth < 2 && v && typeof v === 'object' && !Array.isArray(v)) {
-      hits.push(...findForbiddenKeys(v as Record<string, unknown>, matcher, depth + 1))
+    if (v && typeof v === 'object') {
+      hits.push(...findForbiddenKeys(v, matcher, depth + 1))
     }
   }
   return hits
@@ -108,7 +149,7 @@ function isPrintoutKey(k: string): boolean {
 }
 
 function isNameKey(k: string): boolean {
-  return FORBIDDEN_NAME_KEY_RE.test(k)
+  return FORBIDDEN_NAME_KEY_RE.test(k) || /(?:^|_)name$/i.test(k)
 }
 
 export function normalizeVariantKeyText(text?: string): string {
@@ -120,18 +161,54 @@ export function normalizeVariantKeyText(text?: string): string {
     .toLowerCase()
 }
 
-export function variantDedupeKey(v: {
-  scope: VariantScope
-  gene: string
-  variantText?: string
-  relationship?: string
-}): string {
+function normalizeNoteKey(text?: string): string {
+  return String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function sortedNormList(list?: string[]): string[] {
+  return Array.isArray(list) ? list.map(s => normalizeNoteKey(s)).filter(Boolean).sort() : []
+}
+
+/**
+ * Duplicate-detection key within a drawer:
+ *   • When `variantText` IS present: matches on drawer + (relationship + relationshipNote for family) + gene + variantText.
+ *   • When `variantText` is ABSENT (gene-only entry): compares every recorded clinical field too so e.g. a maternal
+ *     gene-only entry and a paternal gene-only entry are NOT collapsed into one.
+ */
+export function variantDedupeKey(v: Partial<GeneticVariantEntry> & { scope: VariantScope; gene: string }): string {
   const g = normalizeGeneSymbol(v.gene || '')
   const vt = normalizeVariantKeyText(v.variantText)
-  if (v.scope === 'family') {
-    return `family|${String(v.relationship || '').trim().toLowerCase()}|${g}|${vt}`
+  const relPart =
+    v.scope === 'family'
+      ? `family|${normalizeNoteKey(v.relationship)}|${normalizeNoteKey(v.relationshipNote)}`
+      : 'self'
+
+  if (vt) {
+    return `${relPart}|${g}|${vt}`
   }
-  return `self|${g}|${vt}`
+
+  // No variantText -> only treat as duplicate when all recorded clinical details match too.
+  const fullFingerprint = JSON.stringify({
+    zygosity: v.zygosity && v.zygosity !== 'unknown' ? v.zygosity : '',
+    vaf: v.vafOrHeteroplasmyPct ?? null,
+    parentOfOrigin: v.parentOfOrigin && v.parentOfOrigin !== 'unknown' ? v.parentOfOrigin : '',
+    classification: v.classification && v.classification !== 'unclassified' ? v.classification : '',
+    classifiedBy: v.classifiedBy && v.classifiedBy !== 'unknown' ? v.classifiedBy : '',
+    classificationDate: v.classificationDate || '',
+    sourceOrPlatform: normalizeNoteKey(v.sourceOrPlatform),
+    evidenceTypes: sortedNormList(v.evidenceTypes),
+    wgsRuns: v.wgsRuns ?? null,
+    wgsDepth: normalizeNoteKey(v.wgsDepth),
+    evidenceNotes: normalizeNoteKey(v.evidenceNotes),
+    inheritanceMode: v.inheritanceMode && v.inheritanceMode !== 'unknown' ? v.inheritanceMode : '',
+    pathways: sortedNormList(v.pathways),
+    associatedSymptoms: sortedNormList(v.associatedSymptoms),
+    familyTested: v.scope === 'family' && v.familyTested && v.familyTested !== 'unknown' ? v.familyTested : '',
+    familySharesSymptoms: v.scope === 'family' ? Boolean(v.familySharesSymptoms) : false,
+    notes: normalizeNoteKey(v.notes),
+    tags: sortedNormList(v.tags),
+  })
+  return `${relPart}|${g}|NO_TEXT|${fullFingerprint}`
 }
 
 export function variantDisplayLabel(v: {
@@ -139,9 +216,13 @@ export function variantDisplayLabel(v: {
   variantText?: string
   scope?: VariantScope
   relationship?: string
+  relationshipNote?: string
 }): string {
   const core = v.variantText ? `${v.gene} ${v.variantText}` : v.gene
-  if (v.scope === 'family' && v.relationship) return `${core} (${v.relationship})`
+  if (v.scope === 'family' && v.relationship) {
+    const rel = v.relationshipNote ? `${v.relationship}, ${v.relationshipNote}` : v.relationship
+    return `${core} (${rel})`
+  }
   return core
 }
 
@@ -150,6 +231,7 @@ export interface SkippedGeneticVariant {
   gene: string
   variantText?: string
   relationship?: string
+  relationshipNote?: string
   reason: string
 }
 
@@ -222,39 +304,42 @@ function validateAndBuildSingleItem(
 ): { ok: true; entry: GeneticVariantEntry & { source: 'ai-mcp' } } | { ok: false; errors: string[] } {
   const itemErrors: string[] = []
   const drawer = drawerLabelFor(scope)
+  const allowedKeys = scope === 'family' ? ALLOWED_FAMILY_KEYS : ALLOWED_SELF_KEYS
 
   let obj: Record<string, unknown>
   if (typeof rawItem === 'string') {
     const pasted = parseVariantPaste(rawItem)
-    if (!pasted.gene) {
+    // Bare strings must carry BOTH a gene and a change so stray words like "Mother" or "unknown" never become genes.
+    if (!pasted.gene || !pasted.variantText) {
       return {
         ok: false,
         errors: [
-          `${prefixLabel}Couldn't read a gene symbol from ${JSON.stringify(rawItem.trim())}. ` +
-          `Pass an object with an explicit "gene" field (for example, { "gene": "CFTR", "variantText": ${JSON.stringify(pasted.variantText || rawItem.trim())} }).`,
+          `${prefixLabel}Couldn't read a gene and change from ${JSON.stringify(rawItem.trim())}. ` +
+          `Bare strings must include a change (e.g. "NM_000492.4(CFTR):c.1521_1523del" or "LDLR c.1234G>A"); ` +
+          `to add a gene alone, pass an object like { "gene": "CFTR" }.`,
         ],
       }
     }
-    obj = { gene: pasted.gene, ...(pasted.variantText ? { variantText: pasted.variantText } : {}) }
+    obj = { gene: pasted.gene, variantText: pasted.variantText }
   } else if (rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)) {
     obj = rawItem as Record<string, unknown>
   } else {
     return {
       ok: false,
-      errors: [`${prefixLabel}Each variant must be an object (e.g. { "gene": "CFTR" }) or a parseable variant string.`],
+      errors: [`${prefixLabel}Each variant must be an object (e.g. { "gene": "CFTR" }) or a parseable gene+change string.`],
     }
   }
 
-  // 1. Forbidden printout / report settings fence (never allow AI to change printout visibility)
-  const printoutHits = findForbiddenKeys(obj, isPrintoutKey)
+  // 1. Forbidden printout / report settings fence (top-level, nested objects, AND objects inside arrays)
+  const printoutHits = Array.from(new Set(findForbiddenKeys(obj, isPrintoutKey)))
   if (printoutHits.length > 0) {
     itemErrors.push(
       `Genetics stay off printouts by default and an AI cannot change printout or report settings (remove ${printoutHits.map(k => `"${k}"`).join(', ')}).`,
     )
   }
 
-  // 2. Forbidden person-name fence (family variants use relationship, never a person's name)
-  const nameHits = findForbiddenKeys(obj, isNameKey)
+  // 2. Forbidden person-name fence (catches name, personName, sibling_name, relative_name, etc.)
+  const nameHits = Array.from(new Set(findForbiddenKeys(obj, isNameKey)))
   if (nameHits.length > 0) {
     itemErrors.push(
       `Do not include a person's name (remove ${nameHits.map(k => `"${k}"`).join(', ')}). ` +
@@ -269,16 +354,30 @@ function validateAndBuildSingleItem(
       `Cannot put a ${JSON.stringify(obj.scope)} variant into ${drawer}. Use subcategory "${otherSub}" instead so personal and family drawers never mix.`,
     )
   }
-  if (scope === 'self') {
-    const leakedFamily = FAMILY_ONLY_FIELDS.filter(f => obj[f] !== undefined && obj[f] !== null)
-    if (leakedFamily.length > 0) {
-      itemErrors.push(
-        `Family-only fields (${leakedFamily.join(', ')}) cannot be saved in ${drawer}. Use subcategory "${FAMILY_VARIANTS_SUBCATEGORY}" instead.`,
-      )
-    }
+  const leakedFamily = scope === 'self'
+    ? FAMILY_ONLY_FIELDS.filter(f => obj[f] !== undefined && obj[f] !== null)
+    : []
+  if (leakedFamily.length > 0) {
+    itemErrors.push(
+      `Family-only fields (${leakedFamily.join(', ')}) cannot be saved in ${drawer}. Use subcategory "${FAMILY_VARIANTS_SUBCATEGORY}" instead.`,
+    )
   }
 
-  // 4. Parse gene + variantText (reuses parseVariantPaste when paste is given or gene holds a full pasted string)
+  // 4. Reject unknown keys so typos like `{ variant: "c.123G>A" }` are NEVER silently dropped
+  const unknownKeys = Object.keys(obj).filter(k =>
+    !allowedKeys.has(k) &&
+    !isPrintoutKey(k) &&
+    !isNameKey(k) &&
+    !(scope === 'self' && (FAMILY_ONLY_FIELDS as readonly string[]).includes(k)),
+  )
+  if (unknownKeys.length > 0) {
+    const hint = unknownKeys.includes('variant') ? ' Did you mean "variantText"?' : ''
+    itemErrors.push(
+      `Unknown field(s): ${unknownKeys.map(k => `"${k}"`).join(', ')}.${hint} Check field_guides in chaos_list_trackers for allowed fields.`,
+    )
+  }
+
+  // 5. Parse gene + variantText (refuse any disagreement between explicit fields and `paste`)
   let rawGene = typeof obj.gene === 'string' ? obj.gene.trim() : ''
   if (obj.gene !== undefined && obj.gene !== null && typeof obj.gene !== 'string') {
     itemErrors.push('"gene" must be text (e.g. "CFTR").')
@@ -290,6 +389,16 @@ function validateAndBuildSingleItem(
       itemErrors.push('"paste" must be text, or left out.')
     } else if (obj.paste.trim()) {
       const parsed = parseVariantPaste(obj.paste)
+      if (rawGene && parsed.gene && normalizeGeneSymbol(rawGene) !== parsed.gene) {
+        itemErrors.push(
+          `"gene" (${JSON.stringify(normalizeGeneSymbol(rawGene))}) disagrees with "paste" (${JSON.stringify(parsed.gene)}). Fix one or leave out "paste".`,
+        )
+      }
+      if (rawVariantText && parsed.variantText && normalizeVariantKeyText(rawVariantText) !== normalizeVariantKeyText(parsed.variantText)) {
+        itemErrors.push(
+          `"variantText" (${JSON.stringify(rawVariantText)}) disagrees with "paste" (${JSON.stringify(parsed.variantText)}). Fix one or leave out "paste".`,
+        )
+      }
       if (!rawGene && parsed.gene) rawGene = parsed.gene
       if (!rawVariantText && parsed.variantText) rawVariantText = parsed.variantText
       if (!rawGene && !parsed.gene) {
@@ -316,7 +425,7 @@ function validateAndBuildSingleItem(
     itemErrors.push(`"gene" must be a gene symbol like "CFTR" or "HLA-B", not ${JSON.stringify(rawGene)}.`)
   }
 
-  // 5. Optional fields — nothing guessed; blank stays blank
+  // 6. Optional fields — nothing guessed; blank stays blank
   const zygosity = cleanEnum<VariantZygosity>(obj.zygosity, 'zygosity', VALID_ZYGOSITY, itemErrors)
   const vafOrHeteroplasmyPct = cleanOptionalNumber(obj.vafOrHeteroplasmyPct, 'vafOrHeteroplasmyPct', itemErrors)
   const parentOfOrigin = cleanEnum<ParentOfOrigin>(obj.parentOfOrigin, 'parentOfOrigin', VALID_PARENT_ORIGIN, itemErrors)
@@ -394,7 +503,6 @@ function validateAndBuildSingleItem(
     ...(tags ? { tags } : {}),
   }
 
-  // Run the shared app draft validator too so MCP and UI enforce the exact same clinical constraints.
   for (const err of validateVariantDraft(draft)) {
     if (!itemErrors.some(existing => existing.includes(err))) {
       itemErrors.push(err)
@@ -417,7 +525,7 @@ function validateAndBuildSingleItem(
 
 export function formatVariantsWriteSummary(
   scope: VariantScope,
-  added: Pick<GeneticVariantEntry, 'gene' | 'variantText' | 'scope' | 'relationship'>[],
+  added: Pick<GeneticVariantEntry, 'gene' | 'variantText' | 'scope' | 'relationship' | 'relationshipNote'>[],
   skipped: SkippedGeneticVariant[],
 ): string | null {
   if (added.length === 0) return null
@@ -441,7 +549,7 @@ export function formatVariantsWriteSummary(
 export function prepareGeneticVariantsWrite(
   rawEntry: Record<string, unknown>,
   scope: VariantScope,
-  existingInDrawer: Pick<GeneticVariantEntry, 'scope' | 'gene' | 'variantText' | 'relationship'>[],
+  existingInDrawer: Partial<GeneticVariantEntry>[],
   nowIso: string,
   makeId: (index: number) => string,
 ): PreparedGeneticBatch {
@@ -497,13 +605,42 @@ export function prepareGeneticVariantsWrite(
     }
   })
 
+  // Multi-person relationship disambiguation within a batch (builderAce #3):
+  // Two entries in the same batch for a multi-person relationship (e.g. "sibling", "child", "cousin")
+  // with the same gene+variant where at least one lacks a `relationshipNote` is ambiguous — could be
+  // two different siblings or the same one twice. Refuse and ask for a non-identifying `relationshipNote`.
+  if (allErrors.length === 0 && scope === 'family' && isBatch) {
+    const groups = new Map<string, { idx: number; entry: GeneticVariantEntry }[]>()
+    built.forEach((entry, idx) => {
+      if (!entry.relationship || SINGLE_PERSON_RELATIONSHIPS.has(entry.relationship)) return
+      const gk = `${entry.relationship}|${entry.gene}|${normalizeVariantKeyText(entry.variantText)}`
+      ;(groups.get(gk) || (groups.set(gk, []), groups.get(gk)!)).push({ idx, entry })
+    })
+    for (const members of groups.values()) {
+      if (members.length < 2) continue
+      const anyBlankNote = members.some(m => !normalizeNoteKey(m.entry.relationshipNote))
+      if (anyBlankNote) {
+        const nums = members.map(m => `#${m.idx + 1}`).join(', ')
+        const sample = members[0].entry
+        allErrors.push(
+          `Items ${nums} both list "${sample.relationship}" for ${sample.gene}${sample.variantText ? ` ${sample.variantText}` : ''} without a "relationshipNote" to tell them apart. ` +
+          `Add a non-identifying "relationshipNote" (e.g. "older sibling", "younger sibling") on each item so two relatives are never merged into one.`,
+        )
+      }
+    }
+  }
+
   if (allErrors.length > 0) {
     return { ok: false, errors: allErrors }
   }
 
   // Deduplicate against existing entries in THIS drawer + earlier items in this same batch.
   const drawer = drawerLabelFor(scope)
-  const existingKeys = new Set(existingInDrawer.map(v => variantDedupeKey({ ...v, scope })))
+  const existingKeys = new Set(
+    existingInDrawer
+      .filter((v): v is Partial<GeneticVariantEntry> & { gene: string } => typeof v?.gene === 'string' && Boolean(v.gene))
+      .map(v => variantDedupeKey({ ...v, scope })),
+  )
   const seenInBatch = new Set<string>()
   const toAdd: (GeneticVariantEntry & { source: 'ai-mcp' })[] = []
   const skipped: SkippedGeneticVariant[] = []
@@ -517,6 +654,7 @@ export function prepareGeneticVariantsWrite(
         gene: entry.gene,
         ...(entry.variantText ? { variantText: entry.variantText } : {}),
         ...(entry.relationship ? { relationship: entry.relationship } : {}),
+        ...(entry.relationshipNote ? { relationshipNote: entry.relationshipNote } : {}),
         reason: `already in ${drawer}`,
       })
       continue
@@ -527,6 +665,7 @@ export function prepareGeneticVariantsWrite(
         gene: entry.gene,
         ...(entry.variantText ? { variantText: entry.variantText } : {}),
         ...(entry.relationship ? { relationship: entry.relationship } : {}),
+        ...(entry.relationshipNote ? { relationshipNote: entry.relationshipNote } : {}),
         reason: 'duplicate in this batch',
       })
       continue
