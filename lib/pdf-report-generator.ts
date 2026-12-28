@@ -14,6 +14,7 @@ import {
   analyzeAllPatterns, computeSymptomTrends, computeTreatmentResponses,
   type SymptomTrend,
 } from '@/lib/pattern-engine'
+import { describeDirection } from '@/lib/trend-analysis'
 import { analyzeV2Patterns } from '@/lib/pattern-engine-v2'
 // Shared analytics engine — the SAME module the in-app tracker panels call,
 // so the report and the app cannot report different numbers for one week.
@@ -781,25 +782,7 @@ export function generateMedicalReport(data: ReportData): Blob {
   // tracked health data across M symptom categories" — which describes the
   // effort, not the result, and reads to a reviewer as "nothing changed".
   let summaryText = ''
-  if (improving.length || worsening.length) {
-    const parts: string[] = []
-    if (improving.length) parts.push(`${plural(improving.length, 'symptom')} improving`)
-    if (worsening.length) parts.push(`${plural(worsening.length, 'symptom')} worsening`)
-    if (flat.length) parts.push(`${flat.length} with no clear direction`)
-    summaryText += `Direction of change over the reporting period: ${parts.join(', ')}. `
-    if (improving.length) {
-      const top = improving.slice(0, 3).map(t =>
-        `${t.symptomLabel.toLowerCase()} (${t.earlyAvg.toFixed(1)} → ${t.lateAvg.toFixed(1)})`
-      )
-      summaryText += `Largest improvements: ${top.join('; ')}. `
-    }
-    if (worsening.length) {
-      const top = worsening.slice(0, 3).map(t =>
-        `${t.symptomLabel.toLowerCase()} (${t.earlyAvg.toFixed(1)} → ${t.lateAvg.toFixed(1)})`
-      )
-      summaryText += `Largest deteriorations: ${top.join('; ')}. `
-    }
-  }
+  summaryText += describeDirection(improving, worsening, flat.length, dateRange.end)
   summaryText += `Based on ${uniqueDates.size} days of tracked health data across ${plural(trackerTypes.size, 'symptom category', 'symptom categories')}. `
   if (labResults.length) summaryText += `${labResults.length} laboratory result set(s) included. `
   w.body(summaryText)

@@ -43,6 +43,7 @@ import { CATEGORIES, SUBCATEGORIES, formatDateForStorage } from '@/lib/database/
 // and the user checks every one before it saves. For freeform notes: add by
 // hand, or have your own AI (Claude/Codex) add them through the Chaos Command MCP.
 import { extractLabResults, extractLabResultsSmart, labResultsToEvents, extractCollectionDate } from '@/lib/services/lab-parser';
+import { correctLabValue } from '@/lib/services/lab-correction';
 import { extractDocFromBase64 } from '@/lib/services/text-extractor';
 
 import Link from "next/link";
@@ -403,14 +404,14 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
       // Add to global parsed events for preview
       setAllParsedEvents(prev => [...prev, ...result.events]);
 
-      // In 'auto' mode, also queue labs for the review UI so the user can
-      // uncheck/edit individual lab rows before they hit /lab-results.
-      if (mode === 'auto' && result.mappedLabs.length > 0) {
+      // Queue labs for the review UI so the user can uncheck/edit individual
+      // lab rows before they hit /lab-results.
+      if (mode !== 'medical' && result.mappedLabs.length > 0) {
         const queued: ReviewableLab[] = result.mappedLabs.map((l, i) => ({
           ...l,
           _id: `lab-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
           _filename: uploadedFile.file.name,
-          _included: true,
+          _included: l.value_text.trim() !== '', // a result we couldn't read waits, unticked, to be typed in
         }))
         setAllParsedLabs(prev => [...prev, ...queued]);
         // Default this file's collection date to the date parsed FROM the report
@@ -548,19 +549,8 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
         typo_check_severity: l.typo_check_severity,
       }));
 
-      // 'auto' mode: surface labs in the review queue (handled by caller via
-      // setAllParsedLabs). Don't auto-emit through onLabsExtracted yet — the
-      // user gets a chance to uncheck items first.
-      // 'lab' mode (legacy): emit immediately, no review.
-      // 'medical' mode (legacy): no labs, skip.
-      if (mode === 'lab' && onLabsExtracted && mappedLabs.length > 0) {
-        onLabsExtracted({
-          filename: file.name,
-          date: mostCommonCollectionDate(mappedLabs) || formatDateForStorage(new Date()),
-          results: mappedLabs,
-        });
-        console.log(`🧪 ${mappedLabs.length} lab results auto-saved (lab mode)`);
-      }
+      // Labs go to the review queue (the caller does it, via setAllParsedLabs). Nothing is saved until
+      // the person has seen it. The labs-only page used to save straight away; since 1.1.2 it asks too.
 
       // When no lab-aware consumer exists at all, fold labs into events as a
       // fallback so they at least show up somewhere.
@@ -675,7 +665,7 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
       const labTimelineEvents: any[] = [];
       let abnormalLabCount = 0;
       if (onLabsExtracted) {
-        const includedLabs = allParsedLabs.filter(l => l._included);
+        const includedLabs = allParsedLabs.filter(l => l._included && l.value_text.trim() !== '');
         const byFile = new Map<string, ExtractedLabResult[]>();
         for (const l of includedLabs) {
           const arr = byFile.get(l._filename) || [];
@@ -687,7 +677,12 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
         for (const [filename, results] of byFile.entries()) {
           if (results.length === 0) continue;
           const fileDate = labFileDates[filename] || formatDateForStorage(new Date());
-          onLabsExtracted({ filename, date: fileDate, results });
+          // 📅 If the person changed the date on the review screen, their date wins over the one we read.
+          const readDate = mostCommonCollectionDate(results);
+          const dated = readDate && readDate !== fileDate
+            ? results.map(r => (r.collection_date === readDate ? { ...r, collection_date: fileDate } : r))
+            : results;
+          onLabsExtracted({ filename, date: fileDate, results: dated });
           console.log(`🧪 ${results.length} approved lab results saved`);
 
           const abnormal = results.filter(r => r.is_abnormal);
@@ -992,11 +987,13 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
   };
 
   // 🧮 PASTED TEXT → labs via the same deterministic parser (no model).
-  const parseTextWithBackend = async (text: string): Promise<ParsedMedicalEvent[]> => {
+  const parseTextWithBackend = async (text: string): Promise<{ events: ParsedMedicalEvent[]; labCount: number }> => {
     try {
       // Respect mode: medical uploader skips the lab parser.
       const labResults = mode === 'medical' ? [] : extractLabResults(text);
       if (onLabsExtracted && labResults.length > 0) {
+        // 📅 the day the blood was drawn, when the pasted text says so
+        const drawn = extractCollectionDate(text) || undefined;
         const mapped: ExtractedLabResult[] = labResults.map(l => ({
           test_name: l.testName,
           value: l.value,
@@ -1009,16 +1006,21 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
           is_abnormal: l.isAbnormal,
           context: l.context,
           confidence: l.confidence,
-          collection_date: l.date,
+          collection_date: l.date || drawn,
           needs_typo_check: l.needs_typo_check,
           typo_check_reason: l.typo_check_reason,
           typo_check_severity: l.typo_check_severity,
         }));
-        onLabsExtracted({
-          filename: 'Pasted Notes',
-          date: formatDateForStorage(new Date()),
-          results: mapped,
-        });
+        // 👀 Pasted labs get the same look-before-saving as files. They used to be saved on the spot,
+        // under today's date, so a misread never had a chance to be caught (found 2026-12-28).
+        const pasteName = `Pasted Notes ${new Date().toLocaleTimeString()}`;
+        setAllParsedLabs(prev => [...prev, ...mapped.map((l, i): ReviewableLab => ({
+          ...l,
+          _id: `lab-paste-${Date.now()}-${i}`,
+          _filename: pasteName,
+          _included: l.value_text.trim() !== '',
+        }))]);
+        setLabFileDates(prev => ({ ...prev, [pasteName]: mostCommonCollectionDate(mapped) || formatDateForStorage(new Date()) }));
       }
 
       const allEvents: any[] = [];
@@ -1034,11 +1036,11 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
       }
 
       console.log(`🎉 Pasted-text lab parse done: ${allEvents.length} events`);
-      return allEvents as any;
+      return { events: allEvents as any, labCount: labResults.length };
 
     } catch (error) {
       console.warn('Pasted-text lab parsing failed, falling back to the line splitter:', error);
-      return parseTextFromPaste(text);
+      return { events: parseTextFromPaste(text), labCount: 0 };
     }
   };
 
@@ -1050,9 +1052,12 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
 
     try {
       // Lab parser first (numbers it can anchor), then the line splitter.
-      let events = await parseTextWithBackend(pastedText);
+      const parsed = await parseTextWithBackend(pastedText);
+      let events = parsed.events;
 
-      if (events.length === 0) {
+      // A pasted lab page is a lab page. Splitting it as history too put lines like "Normal range: 12 - 16"
+      // on the timeline as medical events, one per line. (The review screen says how to bring in the rest.)
+      if (events.length === 0 && parsed.labCount === 0) {
         // Nothing lab-shaped — terse history lists ("Diabetic - 2022
         // Lupus (SLE) - 2020 MCTD - 2012 …") aren't lab rows. Fall back to the line/pattern splitter, which turns each entry
         // into its own event (and dates it from its year). Only if THAT also
@@ -1928,7 +1933,7 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
                 <p className="text-xs text-[var(--text-muted)]">
                   Uncheck any rows that aren't real labs (e.g. a panel name the medical parser
                   confused for a test). Click a test name, value, or unit to edit it. The
-                  collection date defaults to today — fix it per-file before approving.
+                  collection date is filled in when the page says it, and is today when it doesn&apos;t, so please check it.
                 </p>
                 {/* Group labs by source file. Each group gets a header with a date
                     picker that applies to the whole batch from that file. */}
@@ -2002,7 +2007,8 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
                                 onChange={(e) =>
                                   setAllParsedLabs(prev =>
                                     prev.map(l =>
-                                      l._id === lab._id ? { ...l, value_text: e.target.value } : l
+                                      // typing a result in also ticks it, so it isn't left behind
+                                      l._id === lab._id ? { ...correctLabValue(l, e.target.value), _included: e.target.value.trim() !== '' && (l._included || l.value_text.trim() === '') } : l
                                     )
                                   )
                                 }
@@ -2030,7 +2036,7 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
                               )}
                               {/* Typo-check banner — wraps to its own line below the row. Soft
                                   prompt to verify the EXTRACTION, not the patient's value. */}
-                              {lab.needs_typo_check && lab._included && (
+                              {lab.needs_typo_check && (lab._included || lab.value_text.trim() === '') && (
                                 <div className={`basis-full mt-1 flex items-start gap-2 text-xs rounded px-2 py-1.5 ${
                                   lab.typo_check_severity === 'critical'
                                     ? 'bg-destructive/10 text-destructive border border-destructive/30'
@@ -2051,6 +2057,12 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
                   })
                 })()}
               </div>
+            )}
+
+            {allParsedLabs.some(l => l._filename.startsWith('Pasted Notes')) && (
+              <p className="pt-4 text-center text-sm text-[var(--text-muted)]">
+                Only the lab results were read from what you pasted. If it also had diagnoses, surgeries or history, paste those on their own.
+              </p>
             )}
 
             {/* Last-moment reminder — this is the point where it lands on the timeline. */}

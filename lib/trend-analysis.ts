@@ -339,6 +339,49 @@ function fmtDate(iso: string): string {
  * One sentence a clinician can read without decoding anything. Always states the
  * numbers, always states n, and says "preliminary" out loud when it is.
  */
+/** A series whose last entry is more than this many days before the report ends is about THEN, not now. */
+export const SERIES_ENDED_DAYS = 30
+
+/** Did this series stop well before the end of the report? (An unreadable end date never claims it did.) */
+export function seriesEnded(t: Pick<TrendResult, 'lastDate'>, periodEnd: string): boolean {
+  return daysBetween(t.lastDate, periodEnd) > SERIES_ENDED_DAYS
+}
+
+/**
+ * The opening sentences of the report: what moved, and WHEN we last heard.
+ *
+ * A symptom last logged in July used to lead a December report as "improving", and a doctor reads
+ * that as today. So series still being logged come first, and one that stopped says when.
+ * (Found by poctobot in a real report, 2026-12-28.)
+ */
+export function describeDirection(
+  improving: SymptomTrend[], worsening: SymptomTrend[], flatCount: number, periodEnd: string,
+): string {
+  if (!improving.length && !worsening.length) return ''
+  const symptoms = (n: number) => `${n} ${n === 1 ? 'symptom' : 'symptoms'}`
+  const parts: string[] = []
+  if (improving.length) parts.push(`${symptoms(improving.length)} improving`)
+  if (worsening.length) parts.push(`${symptoms(worsening.length)} worsening`)
+  if (flatCount) parts.push(`${flatCount} with no clear direction`)
+  let text = `Direction of change while each symptom was being logged: ${parts.join(', ')}. `
+
+  const top = (list: SymptomTrend[]) => [...list]
+    .sort((a, b) => Number(seriesEnded(a, periodEnd)) - Number(seriesEnded(b, periodEnd)))
+    .slice(0, 3)
+    .map(t => `${t.symptomLabel.toLowerCase()} (${t.earlyAvg.toFixed(1)} → ${t.lateAvg.toFixed(1)}` +
+      `${seriesEnded(t, periodEnd) ? `, last logged ${t.lastDate}` : ''})`)
+    .join('; ')
+  if (improving.length) text += `Largest improvements: ${top(improving)}. `
+  if (worsening.length) text += `Largest deteriorations: ${top(worsening)}. `
+
+  const ended = [...improving, ...worsening].filter(t => seriesEnded(t, periodEnd)).length
+  if (ended) {
+    text += `${ended} of these ${ended === 1 ? 'was' : 'were'} last logged more than ${SERIES_ENDED_DAYS} days before the end of ` +
+      `this report and may not describe how things are now. `
+  }
+  return text
+}
+
 export function describeTrend(label: string, t: TrendResult): string {
   const word = DIRECTION_WORD[t.direction]
   const nums = `${t.earlyAvg.toFixed(1)} → ${t.lateAvg.toFixed(1)}`

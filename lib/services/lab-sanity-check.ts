@@ -93,6 +93,8 @@ export function checkLabValueSanity(result: LabResult): SanityCheckResult {
   // --- (a) panic-zone check ----------------------------------------------
   for (const rule of PANIC_RULES) {
     if (!name.includes(rule.match)) continue;
+    // "Mean Platelet Volume" is a size (fL), not a platelet count: an ordinary one isn't an emergency.
+    if (rule.match === 'platelet' && name.includes('volume')) continue;
     if (rule.unitHint && !unit.includes(rule.unitHint.replace('/', ''))) continue;
     if (rule.low != null && v < rule.low) {
       return {
@@ -201,6 +203,8 @@ export function deriveLabDirection(input: DirectionInput): DirectionVerdict {
   // 2. Panic thresholds — the "page-the-doctor-now" bounds every lab shares.
   for (const rule of PANIC_RULES) {
     if (!name.includes(rule.match)) continue;
+    // "Mean Platelet Volume" is a size (fL), not a platelet count: an ordinary one isn't an emergency.
+    if (rule.match === 'platelet' && name.includes('volume')) continue;
     if (rule.unitHint && !unit.includes(rule.unitHint.replace('/', ''))) continue;
     if (rule.low != null && value < rule.low) return verdict('low', 'critical', 'panic-rule');
     if (rule.high != null && value > rule.high) return verdict('high', 'critical', 'panic-rule');

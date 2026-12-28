@@ -26,8 +26,21 @@ import { formatDateForStorage } from '../utils/local-day';
  *  list from any extractor (geometry, text-fallback, etc.) so the UI gets
  *  consistent "verify this value?" prompts regardless of extraction path. */
 function applySanityChecks(results: LabResult[]): LabResult[] {
+  // 🪤 One result landing exactly on the bottom of its range is ordinary. Half a page of them means the
+  // reader took the range instead of the results, whatever layout it came from, so ask about each one.
+  const withLow = results.filter(r => r.value !== null && r.referenceLow !== null);
+  const onLow = withLow.filter(r => r.value === r.referenceLow);
+  const readTheRange = onLow.length >= 3 && onLow.length * 2 >= withLow.length;
   return results.map((r) => {
     const check = checkLabValueSanity(r);
+    if (check.ok && readTheRange && onLow.includes(r)) {
+      return {
+        ...r,
+        needs_typo_check: true,
+        typo_check_severity: 'critical' as const,
+        typo_check_reason: 'this is exactly the bottom of the normal range, and so are several others here. We may have read the range instead of your result. Please check it against your page.',
+      };
+    }
     if (check.ok) return r;
     return {
       ...r,
@@ -170,9 +183,17 @@ export function extractCollectionDate(text: string): string | null {
     new RegExp(`received\\b[^\\n\\d]{0,15}${DATE}`, 'i'),
     new RegExp(`(?:reported|report\\s+date|result\\s+date)\\b[^\\n\\d]{0,15}${DATE}`, 'i'),
   ];
+  // One portal writes the month as a word: "Collected on Jan 12, 2026". Unread, that whole panel
+  // was dated the day it was imported, months after the blood was drawn. (Found 2026-12-28.)
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   for (const re of tiers) {
     const m = text.match(re);
     if (m) return toIso(m[1], m[2], m[3]);
+    const worded = new RegExp(
+      re.source.slice(0, -DATE.length).replace('{0,15}', '{0,15}?') +
+      `\\b(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})`, 'i');
+    const w = text.match(worded);
+    if (w) return toIso(String(MONTHS.indexOf(w[1].toLowerCase()) + 1), w[2], w[3]);
   }
   return null;
 }
@@ -224,6 +245,8 @@ function parseHorizontalFormat(
     if (testName.length < 2 || testName.length > 60) continue;
     if (nameExclusions.has(testName.toLowerCase())) continue;
     if (/^[\d\s.]+$/.test(testName)) continue;
+    // "Reference range: 4 - 27 mm/hr" is a range, not a test called "4 -" with a result of 27.
+    if (/\d\s*[-–]$/.test(testName) || !/[A-Za-z]/.test(testName)) continue;
 
     const key = testName.toLowerCase();
     if (seenTests.has(key)) continue;
@@ -375,6 +398,51 @@ function parseVerticalFormat(
 // MAYO/GRAPHICAL FORMAT PARSER
 // ============================================================================
 
+/** One number read off the lines under "Normal range:", with "Low"/"High" if it was printed beside it. */
+interface GaugeNumber { text: string; num: number; flag: string }
+
+/** The numbers printed under a "Normal range:" line, left to right. Stops at the first line that
+ *  is anything but numbers, units and Low/High, so a date or the next test's name is never read as a result. */
+function numbersUnderRange(lines: string[], from: number): GaugeNumber[] {
+  const out: GaugeNumber[] = [];
+  for (let j = from; j < Math.min(lines.length, from + 8); j++) {
+    const line = lines[j].trim();
+    const leftover = line
+      .replace(new RegExp(LAB_UNITS, 'gi'), ' ')
+      .replace(/\b(?:low|high|value|your value|x?10\(?\^?\d*\)?\/[a-z]+)\b/gi, ' ')
+      .replace(/[<>]?\d[\d,]*(?:\.\d+)?/g, ' ');
+    if (/[A-Za-z]/.test(leftover) || line.includes('Normal range:') || /\d[/:]\d/.test(line)) break;
+    const bare = line.replace(new RegExp(LAB_UNITS, 'gi'), ' ');
+    for (const m of bare.matchAll(/([<>]?\d[\d,]*(?:\.\d+)?)\s*(Low|High)?/gi)) {
+      out.push({ text: m[1], num: parseFloat(m[1].replace(/[<>,]/g, '')), flag: m[2] || '' });
+    }
+    // a lone "Low" / "High" on its own line belongs to the number just above it
+    if (/^(low|high)$/i.test(line) && out.length) out[out.length - 1].flag = line;
+  }
+  return out;
+}
+
+/**
+ * Which of those numbers is the RESULT?
+ *
+ * ⚠️ These pages draw a little gauge: the two ends of the normal range, with the result between
+ * or beside them. In the PDF's own text the ends come first, twice each, and the result comes LAST:
+ * "12.0 / 12.0 16.0 / 16.0 / 13.4". Taking the first number filed the BOTTOM OF THE RANGE as every
+ * single result, and it looked perfectly normal. (Found by poctobot in a real report, 2026-12-28.)
+ *
+ * So: a number printed with "Low" or "High" beside it is the result. Otherwise take the range ends
+ * out, and the one number left is the result. If that doesn't leave exactly one (a page break cut the
+ * card, or the result sits right on a range end), we don't know, and we say so. We never hand over a
+ * range end as a guess.
+ */
+function resultOnGauge(nums: GaugeNumber[], low: number, high: number): GaugeNumber | undefined {
+  if (nums.length <= 1) return nums[0];
+  const flagged = nums.filter(n => n.flag);
+  if (flagged.length === 1) return flagged[0];
+  const rest = nums.filter(n => n.num !== low && n.num !== high);
+  return rest.length === 1 ? rest[0] : undefined;
+}
+
 function parseMayoFormat(
   text: string,
   nameExclusions: Set<string>,
@@ -405,13 +473,13 @@ function parseMayoFormat(
     if (rangeMatches.length === 0) continue;
 
     const nameLine = i > 0 ? lines[i - 1].trim() : '';
-    const valueLine = i + 1 < lines.length ? lines[i + 1].trim() : '';
+    const nums = numbersUnderRange(lines, i + 1);
 
     if (!nameLine || /^(Results|Name:|Collected|Ordering|Specimens)/.test(nameLine)) continue;
 
-    const valMatches = [...valueLine.matchAll(/([\d.]+)\s*(Low|High)?/gi)];
+    const pick = (m: RegExpMatchArray, from: GaugeNumber[]) => resultOnGauge(from, parseFloat(m[1]), parseFloat(m[2]));
 
-    type TestEntry = [string, RegExpMatchArray, RegExpMatchArray | undefined];
+    type TestEntry = [string, RegExpMatchArray, GaugeNumber | undefined];
     let tests: TestEntry[];
 
     if (rangeMatches.length === 2) {
@@ -419,12 +487,14 @@ function parseMayoFormat(
       const mid = Math.floor(words.length / 2);
       const name1 = words.slice(0, Math.max(mid, 1)).join(' ');
       const name2 = words.slice(Math.max(mid, 1)).join(' ');
+      // Side by side: one number each, or a whole gauge each. Anything else can't be shared out safely.
+      const half = [2, 6, 10].includes(nums.length) ? nums.length / 2 : 0;
       tests = [
-        [name1, rangeMatches[0], valMatches[0]],
-        [name2, rangeMatches[1], valMatches[1]],
+        [name1, rangeMatches[0], half ? pick(rangeMatches[0], nums.slice(0, half)) : undefined],
+        [name2, rangeMatches[1], half ? pick(rangeMatches[1], nums.slice(half)) : undefined],
       ];
     } else if (rangeMatches.length === 1) {
-      tests = [[nameLine, rangeMatches[0], valMatches[0]]];
+      tests = [[nameLine, rangeMatches[0], pick(rangeMatches[0], nums)]];
     } else {
       continue;
     }
@@ -448,9 +518,9 @@ function parseMayoFormat(
       let isAbnormal = false;
 
       if (vmatch) {
-        const valStr = vmatch[1];
-        const flagStr = vmatch[2] || '';
-        try { value = parseFloat(valStr); if (isNaN(value)) value = null; } catch { value = null; }
+        const valStr = vmatch.text;
+        const flagStr = vmatch.flag;
+        value = isNaN(vmatch.num) ? null : vmatch.num;
         // valueText holds the value ONLY (no unit). `unit` is appended by
         // consumers; baking it in here doubled the unit downstream (CHA-322).
         valueText = valStr;
@@ -470,8 +540,13 @@ function parseMayoFormat(
         referenceLow: refLow, referenceHigh: refHigh,
         referenceText: `${refLow} ${unit}-${refHigh} ${unit}`,
         flag, isAbnormal,
-        context: `Mayo format: ${trimmedName} = ${value} ${unit}`,
-        confidence: 0.90,
+        context: value === null ? `Gauge format: ${trimmedName} (result not readable)` : `Gauge format: ${trimmedName} = ${value} ${unit}`,
+        confidence: value === null ? 0.3 : 0.90,
+        ...(value === null ? {
+          needs_typo_check: true,
+          typo_check_severity: 'critical' as const,
+          typo_check_reason: "we found this test but couldn't tell which number is the result. Please type it in from your page.",
+        } : {}),
       });
     }
   }
@@ -540,7 +615,9 @@ function parseResultRangeFormat(
     // tolerated in between. Bounded on purpose: a greedy "any line" would let
     // one card's name bleed into the next card's numbers.
     '(?:[ \t]*(?:Interpretation|Interp|Abnormal Flag|Flag):[ \t]*(?<flag_interp>[A-Za-z][A-Za-z ]{0,24}?)[ \t]*\n(?:[ \t]*\n)*)?' +
-    '(?:[ \t]*(?:Status|Units?|Performing Lab|Performed By|Collected|Collection Date|Analysis Date|Specimen):[^\n]*\n(?:[ \t]*\n)*){0,4}' +
+    // Any other "Label: something" line may sit here too (a "Comment:" used to lose the whole card),
+    // but never another Result: or range, which would belong to the next card.
+    '(?:[ \t]*(?!Result:|Reference range:)[A-Za-z][A-Za-z ]{0,30}:[^\n]*\n(?:[ \t]*\n)*){0,4}' +
     '[ \\t]*Reference range:\\s*(?<ref>[^\\n]+?)[ \\t]*\\n',
     'gmi'
   );
@@ -551,7 +628,7 @@ function parseResultRangeFormat(
     const valueRaw = match.groups!.value.trim();
     const unit = match.groups!.unit.trim();
     const refLine = match.groups!.ref.trim();
-    const flagRaw = (match.groups!.flag_paren || match.groups!.flag_bare || '').trim().toUpperCase();
+    const flagRaw = (match.groups!.flag_paren || match.groups!.flag_bare || match.groups!.flag_interp || '').trim().toUpperCase();
 
     if (testName.length < 2 || testName.length > 80) continue;
     if (nameExclusions.has(testName.toLowerCase())) continue;
