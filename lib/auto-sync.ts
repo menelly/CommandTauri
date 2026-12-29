@@ -16,6 +16,7 @@
 
 import { invoke } from "@tauri-apps/api/core"
 import { exportAllData, importData } from "@/lib/database/migration-helper"
+import { getDB } from "@/lib/database/dexie-db"
 import { syncPhotosWithPeer, type PhotoSyncResult } from "@/lib/photo-sync"
 
 const PREF_KEY = "chaos-auto-sync"
@@ -152,6 +153,7 @@ export async function maybeRunAutoSync(pin: string): Promise<AutoSyncOutcome> {
     console.warn("[auto-sync] publishSnapshot failed:", err)
   }
 
+  const home = getDB() // whose sync this is, held across the network waits below
   const data = await exportAllData(pin, { photos: false })
 
   const pin_mismatches: { peer_name: string }[] = []
@@ -174,8 +176,8 @@ export async function maybeRunAutoSync(pin: string): Promise<AutoSyncOutcome> {
 
     if (result.success && result.data) {
       try {
-        await importData(result.data)
-        const photos = await syncPhotosWithPeer(peer.peer_id, pin)
+        await importData(result.data, home)
+        const photos = await syncPhotosWithPeer(peer.peer_id, pin, home)
         successes.push({ peer_name: result.peer_name, pulled_bytes: result.data.length, photos })
       } catch (err) {
         console.warn(`[auto-sync] import from ${peer.peer_name} failed:`, err)

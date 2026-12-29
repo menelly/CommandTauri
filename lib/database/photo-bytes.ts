@@ -18,7 +18,7 @@
  *   - a real picture that's already here is never overwritten
  */
 
-import { db } from './dexie-db'
+import { getDB, type ChaosCommandCenterDB } from './dexie-db'
 
 /** A picture in a form that survives being turned into text (JSON). */
 export interface PackedPhoto {
@@ -102,6 +102,8 @@ function unpackPhoto(p: any): Record<string, any> | null {
  */
 export async function importPackedPhotos(
   list: unknown,
+  /** Whose device storage. Held by the caller, so a profile switch can't redirect the rest. */
+  db: ChaosCommandCenterDB = getDB(),
 ): Promise<{ added: number; healed: number; skipped: number }> {
   const count = { added: 0, healed: 0, skipped: 0 }
   if (!Array.isArray(list)) return count

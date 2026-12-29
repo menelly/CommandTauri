@@ -48,6 +48,7 @@ import {
   type PeerView,
   type ToPeerResult,
 } from '@/lib/auto-sync'
+import { getDB } from '@/lib/database/dexie-db'
 import { describePhotoSync, syncPhotosWithPeer } from '@/lib/photo-sync'
 import AutoSyncSection from '@/components/settings/auto-sync-section'
 import { useToast } from '@/hooks/use-toast'
@@ -249,6 +250,7 @@ export default function SyncPage() {
       // peer can pull it back as part of the bidirectional exchange.
       await publishSnapshot(userPin).catch(() => {})
 
+      const home = getDB() // whose sync this is, held across the network waits below
       const data = await exportAllData(userPin, { photos: false })
       const result = await invoke<ToPeerResult>('sync_to_peer', {
         peerId: peer.peer_id,
@@ -256,8 +258,8 @@ export default function SyncPage() {
         data,
       })
       if (result.success && result.data) {
-        await importData(result.data)
-        const photos = await syncPhotosWithPeer(peer.peer_id, userPin)
+        await importData(result.data, home)
+        const photos = await syncPhotosWithPeer(peer.peer_id, userPin, home)
         toast({
           title: `Synced with ${result.peer_name}`,
           description: `${(result.data.length / 1024).toFixed(1)} KB pulled. ${describePhotoSync(photos, result.peer_name)}`.trim(),

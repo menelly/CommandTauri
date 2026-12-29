@@ -51,7 +51,7 @@ import * as nodeCrypto from 'crypto'
 }
 
 import { deriveSession, namespaceForPin } from '../database/session-crypto'
-import { db, initializeDatabase } from '../database/dexie-db'
+import { closeDB, db, getDB, initializeDatabase } from '../database/dexie-db'
 import { exportAllData, importData } from '../database/migration-helper'
 import { evidenceFromRows, fitPhoto } from './report-evidence'
 
@@ -196,6 +196,23 @@ async function main() {
   const tall = fitPhoto(1200, 1600, 520, 420), tiny = fitPhoto(100, 50, 520, 420)
   check('a tall photo keeps its shape and fits', Math.abs(tall.w / tall.h - 0.75) < 0.001 && tall.h <= 420 && tall.w <= 520)
   check('a tiny photo is not blown up', tiny.w === 100 && tiny.h === 50)
+
+  say('\n9. Somebody else unlocks while a sync is still arriving')
+  const first = getDB()
+  const lots = JSON.stringify({ version: '1.1', daily_data: Array.from({ length: 60 }, (_, i) => ({
+    date: '2026-06-01', category: 'user', subcategory: `synced-${i}`, content: 'for the first person',
+    metadata: { created_at: '2026-06-01T10:00:00.000Z', updated_at: '2026-06-01T10:00:00.000Z' } })),
+    image_blobs: [JSON.parse(backup).image_blobs[0]] })
+  const slow = importData(lots, first).then(() => 'finished', () => 'stopped')
+  await new Promise(r => setTimeout(r, 5))
+  closeDB()
+  await deriveSession('zq-the-second-person')
+  await initializeDatabase(await namespaceForPin('zq-the-second-person'))
+  const how = await slow
+  check('the second person gets none of it', (await db.daily_data.toArray()).filter(r => r.subcategory.startsWith('synced-')).length === 0 && (await db.image_blobs.count()) === 0, how)
+  check('and it stops with an error, not a "done"', how === 'stopped', how)
+  const late = await importData(lots, first).then(() => 'finished', () => 'stopped')
+  check('a sync answer that arrives after the switch is refused', late === 'stopped' && (await db.daily_data.toArray()).filter(r => r.subcategory.startsWith('synced-')).length === 0, late)
 
   say(`\n${failed === 0 ? '✅ photo-bytes goldens passed' : `❌ photo-bytes goldens: ${failed} FAILED`}`)
   process.exit(failed === 0 ? 0 : 1)

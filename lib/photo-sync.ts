@@ -20,7 +20,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core'
-import { db } from './database/dexie-db'
+import { getDB } from './database/dexie-db'
 import { importPackedPhotos, isRealPhoto, packPhoto, type PackedPhoto } from './database/photo-bytes'
 
 /** About this many bytes of pictures per message (one bigger picture travels alone). */
@@ -39,15 +39,19 @@ export interface PhotoStore {
   save(list: PackedPhoto[]): Promise<{ added: number; healed: number; skipped: number }>
 }
 
-export const thisDevice: PhotoStore = {
-  // toArray first, filter after: a filter inside the query can't read encrypted rows.
-  entriesText: async () =>
-    (await db.daily_data.toArray())
-      .filter(r => !r.metadata?.deleted_at)
-      .map(r => JSON.stringify([r.content, r.images]))
-      .join('\n'),
-  photos: () => db.image_blobs.toArray(),
-  save: importPackedPhotos,
+/** This device, for the person who's unlocked right now. Made once per conversation and held: if somebody
+ *  else unlocks halfway, it fails instead of reading from or saving into their profile. */
+export function thisDevice(db = getDB()): PhotoStore {
+  return {
+    // toArray first, filter after: a filter inside the query can't read encrypted rows.
+    entriesText: async () =>
+      (await db.daily_data.toArray())
+        .filter(r => !r.metadata?.deleted_at)
+        .map(r => JSON.stringify([r.content, r.images]))
+        .join('\n'),
+    photos: () => db.image_blobs.toArray(),
+    save: list => importPackedPhotos(list, db),
+  }
 }
 
 type Sizes = Record<string, number>
@@ -90,7 +94,7 @@ export function intoBatches(keys: string[], sizes: Sizes): string[][] {
 }
 
 /** Answer the other device. Only ever hands out pictures an entry uses, only ever saves ones we want. */
-export async function answerPhotoQuestion(raw: string, store: PhotoStore = thisDevice): Promise<{ reply: string; saved: number }> {
+export async function answerPhotoQuestion(raw: string, store: PhotoStore = thisDevice()): Promise<{ reply: string; saved: number }> {
   const q = JSON.parse(raw) as Question
   if (q.ask === 'offer') {
     const mine = await usedPhotos(store)
@@ -125,7 +129,7 @@ type Reply = { success: boolean; reason: string; data: string | null }
 export type SendToPeer = (question: string) => Promise<Reply>
 
 /** The whole conversation, from the side that started the sync. Never throws: words are already synced by now. */
-export async function exchangePhotos(send: SendToPeer, store: PhotoStore = thisDevice): Promise<PhotoSyncResult> {
+export async function exchangePhotos(send: SendToPeer, store: PhotoStore = thisDevice()): Promise<PhotoSyncResult> {
   const out: PhotoSyncResult = { sent: 0, received: 0, tooBig: 0, missed: 0 }
   let left = 0
   const ask = async (q: Question): Promise<any> => {
@@ -164,25 +168,26 @@ export async function exchangePhotos(send: SendToPeer, store: PhotoStore = thisD
 }
 
 /** Pictures to and from one paired device. Call it after the words have synced. */
-export async function syncPhotosWithPeer(peerId: string, pin: string): Promise<PhotoSyncResult> {
+export async function syncPhotosWithPeer(peerId: string, pin: string, db = getDB()): Promise<PhotoSyncResult> {
   const result = await exchangePhotos(async question => {
     try {
       return await invoke<Reply>('sync_photos_to_peer', { peerId, pin, data: question })
     } catch (err) {
       return { success: false, reason: String(err), data: null }
     }
-  })
+  }, thisDevice(db))
   if (result.received) window.dispatchEvent(new Event(PHOTOS_ARRIVED))
   return result
 }
 
 /** The other device asked something (`chaos:photos-request`). `settle` finishes saving any words that came first. */
-export async function handlePhotoRequest(id: number, settle: () => Promise<void>): Promise<number> {
-  const question = await invoke<string | null>('sync_take_photo_request', { id })
+export async function handlePhotoRequest(id: number, pin: string, settle: () => Promise<void>): Promise<number> {
+  const here = thisDevice()
+  const question = await invoke<string | null>('sync_take_photo_request', { id, pin })
   if (question === null) return 0
   try {
     await settle()
-    const { reply, saved } = await answerPhotoQuestion(question)
+    const { reply, saved } = await answerPhotoQuestion(question, here)
     await invoke('sync_answer_photo_request', { id, ok: true, data: reply })
     if (saved) window.dispatchEvent(new Event(PHOTOS_ARRIVED))
     return saved

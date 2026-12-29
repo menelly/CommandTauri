@@ -32,7 +32,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { isDemoSandbox } from '@/lib/pwa-mode';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  db,
+  db, getDB,
   DailyDataRecord,
   formatDateForStorage,
   getCurrentTimestamp,
@@ -173,6 +173,7 @@ export function useDailyData(): UseDailyDataReturn {
       setError(null);
 
       const now = getCurrentTimestamp();
+      const db = getDB(); // hold on to THIS person's database: if somebody else unlocks meanwhile, this fails instead of landing in theirs
 
       await afterEarlierSaves(JSON.stringify([date, category, subcategory]), async () => {
         // Is there already one? Read it straight from the database: if the READ fails, the save has to
@@ -233,6 +234,7 @@ export function useDailyData(): UseDailyDataReturn {
       setError(null);
 
       // Get existing record to preserve metadata
+      const db = getDB(); // hold on to THIS person's database: if somebody else unlocks meanwhile, this fails instead of landing in theirs
       const existing = await db.daily_data.get(id);
       if (!existing) {
         throw new Error('Record not found');

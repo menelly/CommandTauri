@@ -30,7 +30,7 @@
 
 import { isMobilePlatform } from '../platform'
 import { importPackedPhotos, isRealPhoto, packPhoto, type PackedPhoto } from './photo-bytes'
-import { db, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
+import { db, getDB, type ChaosCommandCenterDB, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
 import { getNamespaceId } from './session-crypto';
 import { rekeyImportedKey } from '../profile-key';
 import { parseAndValidateImportPayload } from './import-schema';
@@ -185,6 +185,8 @@ export async function exportAllData(
   try {
     // 🔐 The Nightscout token row stays on this device: a plain export can be read by anyone holding the
     // file, and leaving the whole row out means a restore can't blank a token that's already there.
+    const db = getDB(); // one person's database from start to finish, even if somebody else unlocks meanwhile
+    const effectiveProfileId = typeof window !== 'undefined' ? (getNamespaceId() || '') : '';
     const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings');
     const allTags = await db.user_tags.toArray();
     const { photos: withPhotos = true, maxPhotoBytes = maxBackupPhotoBytes() } = opts;
@@ -203,8 +205,7 @@ export async function exportAllData(
     // Which profile's small settings to pack: ALWAYS the hashed id of whoever is
     // unlocked. The `_pin` argument is ignored on purpose (older callers still
     // pass the raw PIN; it must never reach a key name or the export). With
-    // nobody unlocked we skip the localStorage block entirely.
-    const effectiveProfileId = typeof window !== 'undefined' ? (getNamespaceId() || '') : '';
+    // nobody unlocked we skip the localStorage block entirely. (Read at the top.)
 
     const exportData = {
       version: '1.1',
@@ -248,7 +249,12 @@ function asObject(content: unknown): any {
  * (This is the only copy. An old unused duplicate under shared/database/, which
  * still named databases after the raw PIN, was removed in CHA-838.)
  */
-export async function importData(jsonData: string): Promise<void> {
+export async function importData(jsonData: string, db: ChaosCommandCenterDB = getDB()): Promise<void> {
+  // 🔐 `db` is one person's database, held from start to finish. An import takes seconds, and on a
+  // shared device somebody else can unlock in the meantime; then this stops with an error instead
+  // of writing the rest into THEIR profile. Sync passes the one it had before it went to the network.
+  if (db.name !== getDB().name) throw new Error('A different profile was unlocked, so nothing was imported.');
+  const importIntoId = typeof window !== 'undefined' ? getNamespaceId() : null;
   try {
     // CHA-137: validate shape before any DB write — a malformed backup must not
     // crash mid-import or pollute the store. Throws a user-facing message that
@@ -330,7 +336,7 @@ export async function importData(jsonData: string): Promise<void> {
     if (Array.isArray(payload.image_blobs)) {
       // Older versions sent pictures as empty boxes ({}). Those get skipped here,
       // and a box already sitting in this device is replaced by the real picture.
-      const got = await importPackedPhotos(payload.image_blobs);
+      const got = await importPackedPhotos(payload.image_blobs, db);
       blobsInserted += got.added + got.healed;
       blobsSkipped += got.skipped;
     }
@@ -350,7 +356,7 @@ export async function importData(jsonData: string): Promise<void> {
     //     both sides' new items instead of clobbering one
     //   - schedule-<pin>: LWW, incoming wins
     let lsImported = 0;
-    const importIntoId = typeof window !== 'undefined' ? getNamespaceId() : null;
+    if (getNamespaceId() !== importIntoId) throw new Error('A different profile was unlocked, so the rest was not imported.');
     if (typeof window !== 'undefined' && importIntoId && payload.local_storage && typeof payload.local_storage === 'object') {
       // 🔑 CHA-838: re-name every incoming key for the profile unlocked right now.
       // A backup or a paired device running an OLDER version names these keys with

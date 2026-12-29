@@ -31,6 +31,7 @@ import { publishSnapshot } from '@/lib/auto-sync'
 import { handlePhotoRequest } from '@/lib/photo-sync'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getDB } from '@/lib/database/dexie-db'
 import { importData } from '@/lib/database/migration-helper'
 import { useToast } from '@/hooks/use-toast'
 import { ToastAction } from '@/components/ui/toast'
@@ -210,10 +211,12 @@ function AppContent({ children }: AppWrapperProps) {
     const drainOnce = async () => {
       if (cancelled) return
       try {
-        const items = await invoke<InboxItem[]>('sync_drain_inbox')
+        // Only what was sent to THIS person: the PIN goes along, and anybody else's waits for them.
+        const home = getDB()
+        const items = await invoke<InboxItem[]>('sync_drain_inbox', { pin: userPin })
         for (const item of items) {
           try {
-            await importData(item.data)
+            await importData(item.data, home)
             toast({
               title: `Pulled changes from ${item.peer_name}`,
               description: `${(item.data.length / 1024).toFixed(1)} KB merged.`,
@@ -258,7 +261,7 @@ function AppContent({ children }: AppWrapperProps) {
     let arrived = 0
     let tell: ReturnType<typeof setTimeout> | undefined
     listen<number>('chaos:photos-request', event => {
-      void inLine(() => cancelled ? Promise.resolve(0) : handlePhotoRequest(event.payload, drainOnce))
+      void inLine(() => cancelled ? Promise.resolve(0) : handlePhotoRequest(event.payload, userPin, drainOnce))
         .then(saved => {
           if (!saved) return
           arrived += saved

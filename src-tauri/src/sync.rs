@@ -454,8 +454,8 @@ pub async fn sync_photos_to_peer(
 
 /// The webview picks up a photo request the server announced with `chaos:photos-request`.
 #[tauri::command]
-pub fn sync_take_photo_request(id: u64, server_state: State<'_, Arc<ServerState>>) -> Result<Option<String>, String> {
-    server::take_photo_request(&server_state, id)
+pub fn sync_take_photo_request(id: u64, pin: String, server_state: State<'_, Arc<ServerState>>) -> Result<Option<String>, String> {
+    server::take_photo_request(&server_state, id, &hash_pin(&pin))
 }
 
 #[tauri::command]
@@ -489,9 +489,10 @@ pub fn sync_publish_snapshot(
 /// imports in toasts.
 #[tauri::command]
 pub fn sync_drain_inbox(
+    pin: String,
     server_state: State<'_, Arc<ServerState>>,
 ) -> Result<Vec<InboxItem>, String> {
-    server::drain_inbox(&server_state)
+    server::drain_inbox(&server_state, &hash_pin(&pin))
 }
 
 // =============================================================================

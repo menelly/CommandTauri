@@ -120,7 +120,7 @@ export default function GaslightGaragePage() {
         // being here isn't enough: look for an actual picture. (Reading a row
         // doesn't read the picture's bytes, only a handle to them.)
         const localKeys = new Set<string>()
-        await db.image_blobs.each((row: any) => { if (isRealPhoto(row)) localKeys.add(row.blob_key) })
+        for (const row of await db.image_blobs.toArray()) if (isRealPhoto(row)) localKeys.add(row.blob_key)
         const missing: Record<string, number> = {}
         for (const entry of garageRecords) {
           if (!entry.imageKeys || entry.imageKeys.length === 0) continue

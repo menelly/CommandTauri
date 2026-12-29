@@ -80,6 +80,10 @@ pub struct PairingWindow {
 /// chatty (or buggy) peer can't grow this unboundedly.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InboxItem {
+    /// Whose data this is. Only the same person's unlocked app may take it out: on a shared
+    /// computer, whoever logs in next is not always who it was sent to.
+    #[serde(skip)]
+    pub pin_hash: String,
     pub peer_id: String,
     pub peer_name: String,
     pub data: String,
@@ -96,6 +100,7 @@ pub enum PhotoReply {
 
 /// 📷 A photo request waiting for the webview. `data` leaves when it is picked up.
 pub struct PhotoRequest {
+    pin_hash: String,
     data: Option<String>,
     reply: mpsc::Sender<PhotoReply>,
 }
@@ -639,6 +644,7 @@ fn handle_sync(
             inbox.remove(0);
         }
         inbox.push(InboxItem {
+            pin_hash: req.pin_hash,
             peer_id: peer_id.clone(),
             peer_name: peer.peer_name.clone(),
             data: req.data,
@@ -699,12 +705,13 @@ fn handle_photos(
     state
         .peer_store
         .record_seen(peer_id, &peer_addr.ip().to_string(), req.sender_port, now_unix())?;
-    ask_webview_for_photos(state, req.data, PHOTO_PICKUP, PHOTO_WORK)
+    ask_webview_for_photos(state, req.data, req.pin_hash, PHOTO_PICKUP, PHOTO_WORK)
 }
 
 fn ask_webview_for_photos(
     state: &ServerState,
     data: String,
+    pin_hash: String,
     pickup: Duration,
     work: Duration,
 ) -> Result<String, String> {
@@ -714,7 +721,7 @@ fn ask_webview_for_photos(
         .photo_requests
         .lock()
         .map_err(|e| e.to_string())?
-        .insert(id, PhotoRequest { data: Some(data), reply: tx });
+        .insert(id, PhotoRequest { pin_hash, data: Some(data), reply: tx });
     // Only the number rides on the event; the webview fetches the (possibly large) request itself.
     if let Ok(guard) = state.app_handle.lock() {
         if let Some(handle) = guard.as_ref() {
@@ -734,10 +741,11 @@ fn ask_webview_for_photos(
     result
 }
 
-/// The webview picks a request up. None = already gone (it took too long, or was taken).
-pub fn take_photo_request(state: &ServerState, id: u64) -> Result<Option<String>, String> {
+/// The webview picks a request up. None = already gone (it took too long, or was taken), or it's
+/// for a different person than the one who's unlocked.
+pub fn take_photo_request(state: &ServerState, id: u64, pin_hash: &str) -> Result<Option<String>, String> {
     let mut waiting = state.photo_requests.lock().map_err(|e| e.to_string())?;
-    let Some(req) = waiting.get_mut(&id) else { return Ok(None) };
+    let Some(req) = waiting.get_mut(&id).filter(|r| r.pin_hash == pin_hash) else { return Ok(None) };
     let data = req.data.take();
     if data.is_some() {
         let _ = req.reply.send(PhotoReply::Taken);
@@ -861,10 +869,11 @@ pub fn publish_snapshot(state: &ServerState, snap: CachedSnapshot) -> Result<(),
 /// Drain and return all queued incoming-sync items. The frontend calls
 /// this on startup (in case items piled up while it wasn't listening)
 /// and again on every "chaos:sync-data-received" event.
-pub fn drain_inbox(state: &ServerState) -> Result<Vec<InboxItem>, String> {
+pub fn drain_inbox(state: &ServerState, pin_hash: &str) -> Result<Vec<InboxItem>, String> {
     let mut inbox = state.inbox.lock().map_err(|e| e.to_string())?;
-    let drained = inbox.drain(..).collect();
-    Ok(drained)
+    let (theirs, others) = inbox.drain(..).partition(|i| i.pin_hash == pin_hash);
+    *inbox = others;
+    Ok(theirs)
 }
 
 fn local_ip() -> Result<String, String> {
@@ -929,8 +938,9 @@ mod tests {
     fn webview(state: &Arc<ServerState>, ok: bool) -> std::thread::JoinHandle<String> {
         let state = Arc::clone(state);
         std::thread::spawn(move || loop {
-            if let Some(d) = take_photo_request(&state, 1).unwrap() {
-                assert!(take_photo_request(&state, 1).unwrap().is_none(), "a request is taken once");
+            assert!(take_photo_request(&state, 1, "someone else").unwrap().is_none(), "only the person it's for");
+            if let Some(d) = take_photo_request(&state, 1, "pin").unwrap() {
+                assert!(take_photo_request(&state, 1, "pin").unwrap().is_none(), "a request is taken once");
                 answer_photo_request(&state, 1, ok, "the answer".into()).unwrap();
                 return d;
             }
@@ -972,7 +982,7 @@ mod tests {
     #[test]
     fn a_locked_app_says_asleep_and_leaves_nothing_waiting() {
         let (state, _) = home("asleep");
-        let r = ask_webview_for_photos(&state, "hi".into(), Duration::from_millis(30), Duration::from_millis(30));
+        let r = ask_webview_for_photos(&state, "hi".into(), "pin".into(), Duration::from_millis(30), Duration::from_millis(30));
         assert_eq!(r, Err("asleep".into()));
         assert!(state.photo_requests.lock().unwrap().is_empty());
     }
@@ -986,5 +996,8 @@ mod tests {
         assert_eq!(known(&state), 4242);
         assert_eq!(call(port, "/sync", sync(r#","sender_port":5151"#), None)["reason"], "ok");
         assert_eq!(known(&state), 5151);
+        assert!(drain_inbox(&state, "the next person to log in").unwrap().is_empty(), "not theirs");
+        assert_eq!(drain_inbox(&state, "pin").unwrap().len(), 2, "still waiting for who it was sent to");
+        assert!(drain_inbox(&state, "pin").unwrap().is_empty());
     }
 }
