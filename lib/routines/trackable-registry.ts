@@ -79,8 +79,8 @@ export const TRACKABLE_TRACKERS: readonly TrackableTracker[] = [
   { id: 'food-allergens', label: 'Food Allergens', emoji: '⚠️', href: '/food-allergens', subcategory: 'food-allergens', category: 'body' },
   { id: 'weather', label: 'Weather & Environment', emoji: '🌦️', href: '/weather-environment', subcategory: 'weather', category: 'body' },
   { id: 'diabetes', label: 'Diabetes', emoji: '💉', href: '/diabetes', subcategory: 'diabetes', category: 'body', statusUnsupported: true },
-  { id: 'thyroid', label: 'Thyroid', emoji: '🦋', href: '/thyroid', subcategory: 'thyroid', category: 'body', statusUnsupported: true },
-  { id: 'adrenal', label: 'Adrenal', emoji: '🔥', href: '/adrenal', subcategory: 'adrenal', category: 'body', statusUnsupported: true },
+  { id: 'thyroid', label: 'Thyroid', emoji: '🦋', href: '/thyroid', subcategory: 'thyroid', subcategoryPrefix: 'thyroid-', category: 'body', copyUnsupported: true },
+  { id: 'adrenal', label: 'Adrenal', emoji: '🔥', href: '/adrenal', subcategory: 'adrenal', subcategoryPrefix: 'adrenal-', category: 'body', copyUnsupported: true },
   // Vitals (CHA-317): full standard storage — vitals-tracker.tsx writes
   // saveData(date, CATEGORIES.TRACKER, 'vitals', …), so status + copy both work.
   // (A stale-base duplicate registration once flagged this statusUnsupported; the
@@ -98,8 +98,8 @@ export const TRACKABLE_TRACKERS: readonly TrackableTracker[] = [
   { id: 'brain-fog', label: 'Brain Fog', emoji: '🌫️', href: '/brain-fog', subcategory: 'brain-fog', category: 'mind' },
   { id: 'mental-health', label: 'Mind & Mood', emoji: '🧠', href: '/mental-health', subcategory: 'mental-health', category: 'mind' },
   { id: 'anxiety', label: 'Anxiety', emoji: '😰', href: '/anxiety-tracker', subcategory: 'anxiety', category: 'mind' }, // route slug ≠ storage key
-  { id: 'self-care', label: 'Self-Care', emoji: '🛁', href: '/self-care-tracker', subcategory: 'self-care', category: 'mind', statusUnsupported: true },
-  { id: 'sensory', label: 'Sensory', emoji: '🌈', href: '/sensory-tracker', subcategory: 'sensory', category: 'mind', statusUnsupported: true },
+  { id: 'self-care', label: 'Self-Care', emoji: '🛁', href: '/self-care-tracker', subcategory: 'self-care', subcategoryPrefix: 'selfcare-', category: 'mind', copyUnsupported: true },
+  { id: 'sensory', label: 'Sensory', emoji: '🌈', href: '/sensory-tracker', subcategory: 'sensory', subcategoryPrefix: 'sensory-', category: 'mind', copyUnsupported: true },
   { id: 'journal', label: 'Journal', emoji: '📝', href: '/journal', subcategory: 'journal', category: 'mind', statusUnsupported: true },
   // (Crisis Support is intentionally NOT a routine item — it's an emergency tool, not a daily batch log.)
   // -- Choice --
@@ -108,7 +108,7 @@ export const TRACKABLE_TRACKERS: readonly TrackableTracker[] = [
   { id: 'energy', label: 'Energy & Pacing', emoji: '⚡', href: '/energy', subcategory: 'energy', category: 'choice' },
   { id: 'hydration', label: 'Hydration', emoji: '💧', href: '/hydration', subcategory: 'hydration', subcategoryPrefix: 'hydration-', category: 'choice', copyUnsupported: true },
   { id: 'sleep', label: 'Sleep', emoji: '🛌', href: '/sleep', subcategory: 'sleep', subcategoryPrefix: 'sleep-', category: 'choice', copyUnsupported: true },
-  { id: 'movement', label: 'Movement', emoji: '🏃', href: '/movement', subcategory: 'movement', category: 'choice', statusUnsupported: true },
+  { id: 'movement', label: 'Movement', emoji: '🏃', href: '/movement', subcategory: 'movement', subcategoryPrefix: 'movement-', category: 'choice', copyUnsupported: true },
   { id: 'coping-regulation', label: 'Coping & Regulation', emoji: '🧘', href: '/coping-regulation', subcategory: 'coping-regulation', category: 'choice', statusUnsupported: true },
   // -- Manage (daily-loggable only) --
   // href → the daily "mark you took it" checklist, NOT /medications (the add/manage
@@ -117,10 +117,10 @@ export const TRACKABLE_TRACKERS: readonly TrackableTracker[] = [
   { id: 'medications', label: 'Medications', emoji: '💊', href: '/maintain/medications', subcategory: 'medications', category: 'manage', statusUnsupported: true },
   { id: 'missed-work', label: 'Missed Work', emoji: '💼', href: '/work-disability', subcategory: 'missed-work', subcategoryPrefix: 'missed-work-', category: 'manage', copyUnsupported: true },
   // Genitourinary + ENT (Maintain/Body) + the single Command Zone step
-  { id: 'gu', label: 'Genitourinary', emoji: '💧', href: '/gu', subcategory: 'gu', category: 'body', statusUnsupported: true },
-  { id: 'ent', label: 'Ear, Nose & Throat', emoji: '👂', href: '/ent', subcategory: 'ent', category: 'body', statusUnsupported: true },
-  { id: 'postpartum', label: 'Postpartum & Newborn', emoji: '👶', href: '/postpartum', subcategory: 'postpartum', category: 'body', statusUnsupported: true },
-  { id: 'lines-tubes', label: 'Lines & Tubes', emoji: '🔌', href: '/lines-tubes', subcategory: 'lines-tubes', category: 'manage', statusUnsupported: true },
+  { id: 'gu', label: 'Genitourinary', emoji: '💧', href: '/gu', subcategory: 'gu', subcategoryPrefix: 'gu-', category: 'body', copyUnsupported: true },
+  { id: 'ent', label: 'Ear, Nose & Throat', emoji: '👂', href: '/ent', subcategory: 'ent', subcategoryPrefix: 'ent-', category: 'body', copyUnsupported: true },
+  { id: 'postpartum', label: 'Postpartum & Newborn', emoji: '👶', href: '/postpartum', subcategory: 'postpartum', subcategoryPrefix: 'postpartum-', category: 'body', copyUnsupported: true },
+  { id: 'lines-tubes', label: 'Lines & Tubes', emoji: '🔌', href: '/lines-tubes', subcategory: 'lines-tubes', subcategoryPrefix: 'lines-tubes-', category: 'manage', copyUnsupported: true },
   // One Command Zone step (navigates to the home page) — kept as a single entry
   // so the routine flow bar can advance cleanly. Granular section jumps were
   // confusing in the builder and broke next-step detection (all shared '/').

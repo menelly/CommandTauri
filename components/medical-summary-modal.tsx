@@ -27,6 +27,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import {
   Printer,
   Plus,
@@ -37,10 +39,16 @@ import {
   Pill,
   AlertCircle,
   FileText,
+  Dna,
 } from "lucide-react";
 import { useDailyData, CATEGORIES, SUBCATEGORIES, formatDateForStorage } from "@/lib/database";
 import { latestLiveBySubcategory } from "@/lib/database/dedupe";
 import { painScaleLines, PAIN_SCALE_SUBCATEGORY, PAIN_SCALE_TITLE } from "@/lib/services/pain-scale";
+import {
+  MY_VARIANTS_SUBCATEGORY,
+  formatVariantSummary,
+  type GeneticVariantEntry,
+} from "@/lib/genetics/variant-types";
 
 // ── SHAPES ──────────────────────────────────────────────────────────────────
 
@@ -149,6 +157,10 @@ export default function MedicalSummaryModal({
   const [family, setFamily] = useState<FamilyHistoryEntry[]>([]);
   // 📏 "How to read my pain numbers" (Ren, 2026-12-13): the same lines the doctor PDF prints
   const [painLines, setPainLines] = useState<string[]>([]);
+  // 🧬 My Known Variants only (never family's). Off every single time — hidden on
+  // screen and in print until toggled on (GINA safeguard for handed-over pages).
+  const [myVariants, setMyVariants] = useState<GeneticVariantEntry[]>([]);
+  const [includeGenetics, setIncludeGenetics] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // New-family-history row draft
@@ -237,6 +249,28 @@ export default function MedicalSummaryModal({
       // --- 📏 My pain scale (one fixed-date row; empty or tombstoned = no section) ---
       const painRec = userData.find((r: any) => r.subcategory === PAIN_SCALE_SUBCATEGORY && !r.metadata?.deleted_at);
       setPainLines(painRec ? painScaleLines(painRec.content) : []);
+
+      // --- 🧬 My Known Variants only (never family's; starts OFF every time) ---
+      const liveVariants = latestLiveBySubcategory(
+        userData.filter(
+          (r: any) =>
+            !r.metadata?.deleted_at &&
+            (r.subcategory === MY_VARIANTS_SUBCATEGORY ||
+              r.subcategory.startsWith(`${MY_VARIANTS_SUBCATEGORY}-`))
+        )
+      );
+      const parsedVariants: GeneticVariantEntry[] = [];
+      for (const r of liveVariants) {
+        try {
+          const v = typeof r.content === "string" ? JSON.parse(r.content) : r.content;
+          if (v && typeof v.gene === "string" && v.gene.trim()) parsedVariants.push(v as GeneticVariantEntry);
+        } catch {
+          /* skip malformed row */
+        }
+      }
+      parsedVariants.sort((a, b) => a.gene.localeCompare(b.gene));
+      setMyVariants(parsedVariants);
+      setIncludeGenetics(false);
 
       // --- Current medications (tracker, live + not stopped) ---
       const trackerData = await getAllCategoryData(CATEGORIES.TRACKER);
@@ -552,6 +586,39 @@ export default function MedicalSummaryModal({
               </div>
             </div>
           </Section>
+
+          {/* 🧬 MY KNOWN VARIANTS: starts OFF every time (screen + print); never family's */}
+          {myVariants.length > 0 && (
+            <div className="no-print flex items-start justify-between gap-3 rounded-md border border-[var(--border-soft)] p-3">
+              <div className="space-y-1">
+                <Label htmlFor="summary-includeGenetics" className="text-sm font-medium">
+                  Include My Known Variants
+                </Label>
+                <p id="summary-genetics-note" className="text-xs text-[var(--text-muted)]">
+                  Your own genetics only, never your family&apos;s. In the US, life, disability and long-term care insurers can still use genetic results, so this starts off every time.
+                </p>
+              </div>
+              <Switch
+                id="summary-includeGenetics"
+                aria-describedby="summary-genetics-note"
+                checked={includeGenetics}
+                onCheckedChange={setIncludeGenetics}
+              />
+            </div>
+          )}
+          {includeGenetics && myVariants.length > 0 && (
+            <Section
+              icon={<Dna className="h-4 w-4" />}
+              title="My Known Variants"
+              count={myVariants.length}
+            >
+              <ul className="space-y-1">
+                {myVariants.map((v) => (
+                  <li key={v.id} className="text-sm">{formatVariantSummary(v)}</li>
+                ))}
+              </ul>
+            </Section>
+          )}
         </div>
 
         {/* ACTIONS */}
@@ -578,6 +645,7 @@ export default function MedicalSummaryModal({
           meds={meds}
           family={family}
           painLines={painLines}
+          myVariants={includeGenetics ? myVariants : []}
           generatedOn={generatedOn}
         />
       </div>
@@ -647,6 +715,7 @@ function PrintableSummary({
   meds,
   family,
   painLines,
+  myVariants,
   generatedOn,
 }: {
   header: SummaryHeader | null;
@@ -655,6 +724,7 @@ function PrintableSummary({
   meds: SummaryMed[];
   family: FamilyHistoryEntry[];
   painLines: string[];
+  myVariants: GeneticVariantEntry[];
   generatedOn: string;
 }) {
   const li: React.CSSProperties = { fontSize: "12px", lineHeight: 1.5, marginBottom: "2px" };
@@ -759,6 +829,16 @@ function PrintableSummary({
           </ul>
         )}
       </PrintSection>
+
+      {myVariants.length > 0 && (
+        <PrintSection title="My Known Variants">
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {myVariants.map((v) => (
+              <li key={v.id} style={li}>{formatVariantSummary(v)}</li>
+            ))}
+          </ul>
+        </PrintSection>
+      )}
 
       <p style={{ fontSize: "9px", color: "#666", marginTop: "18px", borderTop: "1px solid #ccc", paddingTop: "6px" }}>
         Condensed summary generated from Chaos Command. Not a complete medical record — verify against source

@@ -12,7 +12,7 @@
  * in. No DB or window access here, so it's trivially testable.
  */
 
-import type { DailyDataRecord } from '@/lib/database/dexie-db'
+import type { DailyDataRecord } from '../database/dexie-db'
 
 export interface TrackerLoggedStatus {
   loggedToday: boolean
