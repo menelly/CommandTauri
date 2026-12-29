@@ -47,7 +47,6 @@ interface NotificationsModalProps {
 export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps) {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false)
   const [medicationReminders, setMedicationReminders] = useState(false)
-  const [appointmentAlerts, setAppointmentAlerts] = useState(false)
   const [dailyCheckIns, setDailyCheckIns] = useState(false)
   const [discreet, setDiscreet] = useState(false)
   const [reminderTime, setReminderTime] = useState("20:00")
@@ -100,7 +99,6 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
 
     const savedNotificationsEnabled = localStorage.getItem('chaos-notifications-enabled') === 'true'
     const savedMedicationReminders = localStorage.getItem('chaos-medication-reminders') === 'true'
-    const savedAppointmentAlerts = localStorage.getItem('chaos-appointment-alerts') === 'true'
     const savedDailyCheckIns = localStorage.getItem('chaos-daily-checkins') === 'true'
     const savedReminderTime = localStorage.getItem('chaos-reminder-time') || '20:00'
     const savedReminderFrequency = localStorage.getItem('chaos-reminder-frequency') || 'daily'
@@ -108,7 +106,6 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
     setNotificationsEnabled(savedNotificationsEnabled)
     setMedicationReminders(savedMedicationReminders)
     setDiscreet(getPref(DISCREET_REMINDERS_KEY) === 'true')
-    setAppointmentAlerts(savedAppointmentAlerts)
     setDailyCheckIns(savedDailyCheckIns)
     setReminderTime(savedReminderTime)
     setReminderFrequency(savedReminderFrequency)
@@ -179,11 +176,6 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
     setDiscreet(on)
     setPref(DISCREET_REMINDERS_KEY, on.toString())
     window.dispatchEvent(new Event('chaos-notif-settings-changed')) // re-word the alarms already set
-  }
-
-  const handleAppointmentAlertsToggle = (enabled: boolean) => {
-    setAppointmentAlerts(enabled)
-    localStorage.setItem('chaos-appointment-alerts', enabled.toString())
   }
 
   const handleDailyCheckInsToggle = (enabled: boolean) => {
@@ -360,9 +352,9 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
               <div className="flex items-center gap-2">
                 <Badge variant="secondary">Coming Soon</Badge>
                 <Switch aria-label="Appointment alerts"
-                  checked={appointmentAlerts}
-                  onCheckedChange={handleAppointmentAlertsToggle}
-                  disabled={!notificationsEnabled}
+                  // Nothing sends these yet, so the switch can't be turned on and trusted by mistake.
+                  checked={false}
+                  disabled
                 />
               </div>
             </div>

@@ -28,8 +28,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Sparkles, Rocket } from 'lucide-react'
 import { useRouter, usePathname } from 'next/navigation'
 import { publishSnapshot } from '@/lib/auto-sync'
+import { handlePhotoRequest } from '@/lib/photo-sync'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getDB } from '@/lib/database/dexie-db'
 import { importData } from '@/lib/database/migration-helper'
 import { useToast } from '@/hooks/use-toast'
 import { ToastAction } from '@/components/ui/toast'
@@ -206,13 +208,15 @@ function AppContent({ children }: AppWrapperProps) {
       received_unix: number
     }
 
-    const drainAndImport = async () => {
+    const drainOnce = async () => {
       if (cancelled) return
       try {
-        const items = await invoke<InboxItem[]>('sync_drain_inbox')
+        // Only what was sent to THIS person: the PIN goes along, and anybody else's waits for them.
+        const home = getDB()
+        const items = await invoke<InboxItem[]>('sync_drain_inbox', { pin: userPin })
         for (const item of items) {
           try {
-            await importData(item.data)
+            await importData(item.data, home)
             toast({
               title: `Pulled changes from ${item.peer_name}`,
               description: `${(item.data.length / 1024).toFixed(1)} KB merged.`,
@@ -237,16 +241,47 @@ function AppContent({ children }: AppWrapperProps) {
       }
     }
 
-    drainAndImport()
-    listen<string>('chaos:sync-data-received', () => {
-      drainAndImport()
-    })
+    // One at a time, in order, so a question about photos is answered after the
+    // entries that mention those photos have been saved.
+    let line: Promise<unknown> = Promise.resolve()
+    const inLine = <T,>(job: () => Promise<T>): Promise<T> => {
+      const done = line.then(job)
+      line = done.catch(() => {})
+      return done
+    }
+
+    void inLine(drainOnce)
+    listen<string>('chaos:sync-data-received', () => { void inLine(drainOnce) })
       .then(fn => { if (cancelled) fn(); else unlisten = fn })
       .catch(err => console.warn('[auto-sync] listen failed:', err))
 
+    // 📷 A paired device is asking about photos. Mounted only while unlocked, so a
+    // locked app stays quiet and the other device says "open and unlock it".
+    let unlistenPhotos: (() => void) | undefined
+    let arrived = 0
+    let tell: ReturnType<typeof setTimeout> | undefined
+    listen<number>('chaos:photos-request', event => {
+      void inLine(() => cancelled ? Promise.resolve(0) : handlePhotoRequest(event.payload, userPin, drainOnce))
+        .then(saved => {
+          if (!saved) return
+          arrived += saved
+          // They come a few at a time: one notice at the end instead of one per handful.
+          clearTimeout(tell)
+          tell = setTimeout(() => {
+            toast({ title: `📷 ${arrived} photo${arrived === 1 ? '' : 's'} arrived from your other device`, duration: 5000 })
+            arrived = 0
+          }, 4000)
+        })
+        .catch(err => console.warn('[photo-sync] request failed:', err))
+    })
+      .then(fn => { if (cancelled) fn(); else unlistenPhotos = fn })
+      .catch(err => console.warn('[photo-sync] listen failed:', err))
+
     return () => {
       cancelled = true
+      clearTimeout(tell)
       if (unlisten) unlisten()
+      if (unlistenPhotos) unlistenPhotos()
     }
   }, [isLoggedIn, userPin, isInitialized, toast])
 

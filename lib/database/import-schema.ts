@@ -90,9 +90,10 @@ const UserTagSchema = z
   })
   .passthrough();
 
-// image_blobs identity = blob_key (content-addressed). NOTE: blob_data is a
-// Blob and does not survive JSON.stringify, so we deliberately do not model or
-// require it here — only the key the merge logic dedupes on.
+// image_blobs identity = blob_key (content-addressed). NOTE: pictures
+// travel as base64 (`data_base64`, see photo-bytes.ts). Backups made before 1.1.1
+// have an empty `blob_data: {}` instead, so the picture is not required here and
+// an old backup still restores all of its words.
 const ImageBlobSchema = z
   .object({
     id: z.number().optional(),

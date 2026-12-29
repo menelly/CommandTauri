@@ -28,7 +28,9 @@
  * Useful if we need to preserve any existing data.
  */
 
-import { db, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
+import { isMobilePlatform } from '../platform'
+import { importPackedPhotos, isRealPhoto, packPhoto, type PackedPhoto } from './photo-bytes'
+import { db, getDB, type ChaosCommandCenterDB, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
 import { getNamespaceId } from './session-crypto';
 import { rekeyImportedKey } from '../profile-key';
 import { parseAndValidateImportPayload } from './import-schema';
@@ -149,19 +151,61 @@ function collectSyncableLocalStorage(profileId: string): Record<string, string> 
   return out;
 }
 
-export async function exportAllData(_pin?: string): Promise<string> {
+/**
+ * The most picture data one backup file will carry. The whole file is a single
+ * piece of text in memory (and gets wrapped again when it's encrypted), so past
+ * this a device can run out of room and lose the WHOLE backup, words included.
+ * Phones have much less room, so their limit is smaller (builderAce's catch).
+ */
+export const maxBackupPhotoBytes = (): number => (isMobilePlatform() ? 50 : 150) * 1024 * 1024
+
+/** One plain sentence for the "backup saved" message, or '' when every picture fit. */
+export function photosLeftOutNote(exportJson: string): string {
+  // Read from the parsed file, not a text search: a journal entry could contain anything.
+  const n = Number(JSON.parse(exportJson)?.photos_left_out) || 0
+  if (!n) return ''
+  return `\n\n⚠️ ${n} photo${n === 1 ? '' : 's'} didn't fit in this file. Everything you typed is in it, ` +
+    `but keep those photos on this device, or sync them to a paired one.`
+}
+
+/**
+ * Everything in this profile, as text.
+ *
+ * `photos: true` (the default, for backups) packs the pictures too.
+ * `photos: false` (for device sync) sends none: a dozen phone photos would push
+ * the words past sync's size limit, so pictures travel separately (photo-sync.ts).
+ *
+ * If the pictures are too big for one file, the words still get saved and
+ * `photos_left_out` says how many pictures didn't fit, so a screen can say so.
+ */
+export async function exportAllData(
+  _pin?: string,
+  opts: { photos?: boolean; maxPhotoBytes?: number } = {},
+): Promise<string> {
   try {
     // 🔐 The Nightscout token row stays on this device: a plain export can be read by anyone holding the
     // file, and leaving the whole row out means a restore can't blank a token that's already there.
+    const db = getDB(); // one person's database from start to finish, even if somebody else unlocks meanwhile
+    const effectiveProfileId = typeof window !== 'undefined' ? (getNamespaceId() || '') : '';
     const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings');
     const allTags = await db.user_tags.toArray();
-    const allImages = await db.image_blobs.toArray();
+    const { photos: withPhotos = true, maxPhotoBytes = maxBackupPhotoBytes() } = opts;
+    const allImages: PackedPhoto[] = [];
+    let photosLeftOut = 0;
+    if (withPhotos) {
+      let used = 0;
+      for (const row of await db.image_blobs.toArray()) {
+        if (!isRealPhoto(row)) continue; // an empty box from an old sync: nothing to save
+        if (used + row.blob_data.size > maxPhotoBytes) { photosLeftOut++; continue; }
+        used += row.blob_data.size;
+        allImages.push(await packPhoto(row));
+      }
+    }
 
     // Which profile's small settings to pack: ALWAYS the hashed id of whoever is
     // unlocked. The `_pin` argument is ignored on purpose (older callers still
     // pass the raw PIN; it must never reach a key name or the export). With
-    // nobody unlocked we skip the localStorage block entirely.
-    const effectiveProfileId = typeof window !== 'undefined' ? (getNamespaceId() || '') : '';
+    // nobody unlocked we skip the localStorage block entirely. (Read at the top.)
 
     const exportData = {
       version: '1.1',
@@ -169,6 +213,7 @@ export async function exportAllData(_pin?: string): Promise<string> {
       daily_data: allData,
       user_tags: allTags,
       image_blobs: allImages,
+      ...(photosLeftOut ? { photos_left_out: photosLeftOut } : {}),
       local_storage: collectSyncableLocalStorage(effectiveProfileId),
     };
 
@@ -177,6 +222,12 @@ export async function exportAllData(_pin?: string): Promise<string> {
     console.error('💥 EXPORT: Failed to export data:', error);
     throw error;
   }
+}
+
+/** Saved content as an object, whether it was stored as text or not. Unreadable = null. */
+function asObject(content: unknown): any {
+  if (typeof content !== 'string') return content ?? null;
+  try { return JSON.parse(content) } catch { return null }
 }
 
 /**
@@ -190,15 +241,20 @@ export async function exportAllData(_pin?: string): Promise<string> {
  * - daily_data: identity = [date + category + subcategory]. Newer
  *   metadata.updated_at wins (last-writer-wins).
  * - user_tags: identity = tag_name. Newer created_at wins.
- * - image_blobs: identity = blob_key. Content-addressed, skip if
- *   key already exists.
+ * - image_blobs: identity = blob_key. A real picture already here is
+ *   kept; an empty box is replaced (see photo-bytes.ts).
  *
  * Incoming device-local IDs get stripped so Dexie assigns fresh ones.
  *
  * (This is the only copy. An old unused duplicate under shared/database/, which
  * still named databases after the raw PIN, was removed in CHA-838.)
  */
-export async function importData(jsonData: string): Promise<void> {
+export async function importData(jsonData: string, db: ChaosCommandCenterDB = getDB()): Promise<void> {
+  // 🔐 `db` is one person's database, held from start to finish. An import takes seconds, and on a
+  // shared device somebody else can unlock in the meantime; then this stops with an error instead
+  // of writing the rest into THEIR profile. Sync passes the one it had before it went to the network.
+  if (db.name !== getDB().name) throw new Error('A different profile was unlocked, so nothing was imported.');
+  const importIntoId = typeof window !== 'undefined' ? getNamespaceId() : null;
   try {
     // CHA-137: validate shape before any DB write — a malformed backup must not
     // crash mid-import or pollute the store. Throws a user-facing message that
@@ -230,7 +286,19 @@ export async function importData(jsonData: string): Promise<void> {
           const incomingTime = new Date(record.metadata?.updated_at || 0).getTime();
           if (incomingTime > existingTime) {
             if (record.metadata?.deleted_at) {
-              // Incoming tombstone is newer — propagate the deletion
+              // Incoming tombstone is newer — propagate the deletion. Garage evidence
+              // takes its photos with it: deleting on one device means deleted here too.
+              const gone: any = asObject(existing.content);
+              // Entries from before May 2026 all share one name per day, so two devices
+              // can hold two DIFFERENT entries here. The marker says which one it means;
+              // if it isn't this one, leave this one alone. (builderAce's catch.)
+              if (record.subcategory === 'gaslight-garage' && asObject(record.content)?.id !== gone?.id) {
+                dailySkipped++;
+                continue;
+              }
+              if (record.subcategory?.startsWith('gaslight-garage') && Array.isArray(gone?.imageKeys)) {
+                for (const key of gone.imageKeys) await db.image_blobs.where('blob_key').equals(key).delete();
+              }
               await db.daily_data.delete(existing.id!);
               dailyUpdated++;
             } else {
@@ -266,16 +334,11 @@ export async function importData(jsonData: string): Promise<void> {
     }
 
     if (Array.isArray(payload.image_blobs)) {
-      for (const raw of payload.image_blobs) {
-        const { id: _incomingId, ...blob } = raw;
-        const existing = await db.image_blobs.where('blob_key').equals(blob.blob_key).first();
-        if (!existing) {
-          await db.image_blobs.add(blob);
-          blobsInserted++;
-        } else {
-          blobsSkipped++;
-        }
-      }
+      // Older versions sent pictures as empty boxes ({}). Those get skipped here,
+      // and a box already sitting in this device is replaced by the real picture.
+      const got = await importPackedPhotos(payload.image_blobs, db);
+      blobsInserted += got.added + got.healed;
+      blobsSkipped += got.skipped;
     }
 
     // localStorage user-data section (v1.1+). Each key has a defined
@@ -293,7 +356,7 @@ export async function importData(jsonData: string): Promise<void> {
     //     both sides' new items instead of clobbering one
     //   - schedule-<pin>: LWW, incoming wins
     let lsImported = 0;
-    const importIntoId = typeof window !== 'undefined' ? getNamespaceId() : null;
+    if (getNamespaceId() !== importIntoId) throw new Error('A different profile was unlocked, so the rest was not imported.');
     if (typeof window !== 'undefined' && importIntoId && payload.local_storage && typeof payload.local_storage === 'object') {
       // 🔑 CHA-838: re-name every incoming key for the profile unlocked right now.
       // A backup or a paired device running an OLDER version names these keys with

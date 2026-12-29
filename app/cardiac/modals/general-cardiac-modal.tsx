@@ -439,7 +439,7 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
                 value={ecgStripImages}
                 onChange={setEcgStripImages}
                 label="ECG strips, lab PDFs, photos (Optional)"
-                helpText="Attach screenshots, lab PDFs, or photos relevant to this event. Stored locally only."
+                helpText="Attach screenshots, lab PDFs, or photos relevant to this event. Stays on your own devices."
               />
             </CollapsibleContent>
           </Collapsible>

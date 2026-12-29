@@ -220,6 +220,18 @@ async function decryptRow(row: any, fields: string[]): Promise<any> {
  * app sites that cursor over content (e.g. searchByContent) are converted to
  * toArray()+JS-filter so they ride the decrypting query() path instead.
  */
+/**
+ * 🚪 Keep the database's door open while we encrypt or decrypt.
+ *
+ * A database transaction closes itself as soon as nobody is asking it anything. Encrypting takes a
+ * moment, and in that moment Safari's engine (iPad, Mac, Linux) closes it, so the save fails with
+ * TransactionInactiveError: that was the iPad save bug. Chrome's engine (Windows, Android) happens
+ * to wait. Dexie.waitFor keeps asking small questions until the work is done.
+ */
+function holdOpen<T>(work: () => Promise<T>): Promise<T> {
+  return Dexie.currentTransaction ? (Dexie.waitFor(work()) as unknown as Promise<T>) : work();
+}
+
 function installEncryptionMiddleware(db: Dexie, encrypted: boolean): void {
   db.use({
     stack: 'dbcore',
@@ -235,21 +247,21 @@ function installEncryptionMiddleware(db: Dexie, encrypted: boolean): void {
             ...table,
             mutate: async (req: any) => {
               if ((req.type === 'add' || req.type === 'put') && Array.isArray(req.values)) {
-                const values = await Promise.all(
+                const values = await holdOpen(() => Promise.all(
                   req.values.map((v: any) => encryptRow(v, fields, encrypted))
-                );
+                ));
                 return table.mutate({ ...req, values });
               }
               return table.mutate(req);
             },
-            get: async (req: any) => decryptRow(await table.get(req), fields),
+            get: async (req: any) => { const row = await table.get(req); return holdOpen(() => decryptRow(row, fields)); },
             getMany: async (req: any) => {
               const rows = await table.getMany(req);
-              return Promise.all(rows.map((r: any) => decryptRow(r, fields)));
+              return holdOpen(() => Promise.all(rows.map((r: any) => decryptRow(r, fields))));
             },
             query: async (req: any) => {
               const res = await table.query(req);
-              const result = await Promise.all(res.result.map((r: any) => decryptRow(r, fields)));
+              const result = await holdOpen(() => Promise.all(res.result.map((r: any) => decryptRow(r, fields))));
               return { ...res, result };
             },
           };

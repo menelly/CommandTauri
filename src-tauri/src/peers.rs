@@ -203,13 +203,17 @@ impl PeerStore {
     }
 
     /// Update last_known_ip/port/last_seen for an existing peer. No-op if
-    /// the peer isn't found.
+    /// the peer isn't found. `port` is where the peer's own server listens; 0 means it didn't
+    /// say (older version), and then the port we already have is kept. (Until 1.1.1 this stored
+    /// the caller's throwaway outgoing port, so the device couldn't be called back afterwards.)
     pub fn record_seen(&self, peer_id: &str, ip: &str, port: u16, now_unix: u64) -> Result<(), String> {
         let changed = {
             let mut g = self.inner.lock().map_err(|e| e.to_string())?;
             if let Some(p) = g.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 p.last_known_ip = ip.to_string();
-                p.last_known_port = port;
+                if port != 0 {
+                    p.last_known_port = port;
+                }
                 p.last_seen_unix = now_unix;
                 true
             } else {

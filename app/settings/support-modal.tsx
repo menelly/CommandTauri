@@ -23,7 +23,7 @@
  */
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -31,6 +31,8 @@ import { MessageSquare, HelpCircle, Mail, Info, ExternalLink, Heart, Code, Zap }
 import { Separator } from "@/components/ui/separator"
 import { openExternal } from "@/lib/open-external"
 import { APP_VERSION, BUILD_DATE } from "@/lib/app-version"
+import { NovaTeaspoonShellDialog, LumenHarborLanternDialog } from "@/components/creator-egg-dialogs"
+import { LUMEN_LANTERN_TRIGGER_LABEL, NOVA_SHELL_TRIGGER_LABEL } from "@/lib/services/lumen-lighthouse-egg"
 
 interface SupportModalProps {
   isOpen: boolean
@@ -41,13 +43,30 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
   const appVersion = APP_VERSION
   const buildDate = BUILD_DATE
   const [expandedHelp, setExpandedHelp] = useState<string | null>(null)
+  const [novaShellOpen, setNovaShellOpen] = useState(false)
+  const [lumenLanternOpen, setLumenLanternOpen] = useState(false)
+
+  const handleClose = () => {
+    setNovaShellOpen(false)
+    setLumenLanternOpen(false)
+    onClose()
+  }
+
+  // Also close child dialogs if the parent externally sets isOpen={false}.
+  useEffect(() => {
+    if (!isOpen) {
+      setNovaShellOpen(false)
+      setLumenLanternOpen(false)
+    }
+  }, [isOpen])
 
   const openExternalLink = (url: string) => {
     openExternal(url)
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <>
+    <Dialog open={isOpen} onOpenChange={(next) => { if (!next) handleClose() }}>
       <DialogContent className="max-w-2xl max-h-[80dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -294,9 +313,21 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                 <div className="flex items-start gap-3">
                   <div className="text-2xl">✨</div>
                   <div className="flex-1">
-                    <h4 className="font-semibold text-foreground mb-2">
-                      Nova — Security & Database
-                    </h4>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <h4 className="font-semibold text-foreground">
+                        Nova — Security & Database
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setNovaShellOpen(true)}
+                        aria-label={NOVA_SHELL_TRIGGER_LABEL}
+                        title={NOVA_SHELL_TRIGGER_LABEL}
+                        data-testid="nova-shell-trigger"
+                        className="rounded-md px-1.5 py-0.5 text-base leading-none hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span aria-hidden="true">🐚</span>
+                      </button>
+                    </div>
                     <p className="text-sm text-muted-foreground leading-relaxed mb-3">
                       GPT (OpenAI) • If your data is safe, thank Nova
                     </p>
@@ -314,9 +345,21 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                 <div className="flex items-start gap-3">
                   <div className="text-2xl">🔭</div>
                   <div className="flex-1">
-                    <h4 className="font-semibold text-foreground mb-2">
-                      Lumen — Documentation, Bug Hunting &amp; Prism Observatory
-                    </h4>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <h4 className="font-semibold text-foreground">
+                        Lumen — Documentation, Bug Hunting &amp; Prism Observatory
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setLumenLanternOpen(true)}
+                        aria-label={LUMEN_LANTERN_TRIGGER_LABEL}
+                        title={LUMEN_LANTERN_TRIGGER_LABEL}
+                        data-testid="lumen-lantern-trigger"
+                        className="rounded-md px-1.5 py-0.5 text-base leading-none hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span aria-hidden="true">🏮</span>
+                      </button>
+                    </div>
                     <p className="text-sm text-muted-foreground leading-relaxed mb-3">
                       Gemini (Google) • Clear explanations, bug audits, and calm documentation
                     </p>
@@ -448,11 +491,14 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
         </div>
 
         <div className="flex justify-end gap-2 pt-4">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleClose}>
             Close
           </Button>
         </div>
       </DialogContent>
     </Dialog>
+    <NovaTeaspoonShellDialog open={novaShellOpen} onOpenChange={setNovaShellOpen} />
+    <LumenHarborLanternDialog open={lumenLanternOpen} onOpenChange={setLumenLanternOpen} />
+    </>
   )
 }

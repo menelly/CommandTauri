@@ -546,7 +546,7 @@ export function ArrhythmiaEventModal({ isOpen, onClose, onSave, editingEntry }: 
                 value={ecgStripImages}
                 onChange={setEcgStripImages}
                 label="ECG strips, lab PDFs, photos (Optional)"
-                helpText="Attach ECG screenshots from your home device (ViHealth, KardiaMobile), lab result PDFs, or photos relevant to this event. Stored locally only."
+                helpText="Attach ECG screenshots from your home device (ViHealth, KardiaMobile), lab result PDFs, or photos relevant to this event. Stays on your own devices."
               />
             </CollapsibleContent>
           </Collapsible>

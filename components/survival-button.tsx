@@ -35,6 +35,7 @@ import { useUser } from "@/lib/contexts/user-context"
 import Image from "next/image"
 import { maybeRunAutoUpdateCheck } from "@/lib/auto-update-check"
 import { maybeRunAutoSync } from "@/lib/auto-sync"
+import { describePhotoSync } from "@/lib/photo-sync"
 import { useToast } from "@/hooks/use-toast"
 import { openExternal } from "@/lib/open-external"
 import { migrateSurvivalFromLocalStorage, loadSurvivalState, recordSurvival, undoSurvival } from "@/lib/survival-check"
@@ -364,8 +365,8 @@ export default function SurvivalButton() {
           for (const success of outcome.successes) {
             toast({
               title: `Synced with ${success.peer_name}`,
-              description: `${(success.pulled_bytes / 1024).toFixed(1)} KB pulled.`,
-              duration: 5000,
+              description: `${(success.pulled_bytes / 1024).toFixed(1)} KB pulled. ${describePhotoSync(success.photos, success.peer_name)}`.trim(),
+              duration: success.photos.problem || success.photos.missed || success.photos.tooBig ? 10000 : 5000,
             })
           }
           for (const mismatch of outcome.pin_mismatches) {

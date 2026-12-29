@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label"
 import { TagInput } from "@/components/tag-input"
 import { useDailyData } from "@/lib/database/hooks/use-daily-data"
 import { db, CATEGORIES, formatDateForStorage, getCurrentTimestamp } from "@/lib/database/dexie-db"
+import { isRealPhoto } from "@/lib/database/photo-bytes"
 import {
   Upload, Image as ImageIcon, X, ChevronDown, ChevronUp,
   Calendar, FileText, Search, Trash2, Edit3, CheckCircle, AlertTriangle
@@ -99,8 +100,10 @@ export default function GaslightGaragePage() {
       // "gaslight-garage-<entryId>" per-entry records that fix it.
       const garageRecords = records
         ?.filter((r: any) =>
-          r.subcategory === 'gaslight-garage' ||
-          (typeof r.subcategory === 'string' && r.subcategory.startsWith('gaslight-garage-'))
+          !r.metadata?.deleted_at && (
+            r.subcategory === 'gaslight-garage' ||
+            (typeof r.subcategory === 'string' && r.subcategory.startsWith('gaslight-garage-'))
+          )
         )
         ?.map((r: any) => {
           const content = typeof r.content === 'string' ? JSON.parse(r.content) : r.content
@@ -110,13 +113,14 @@ export default function GaslightGaragePage() {
 
       setEntries(garageRecords)
 
-      // Build a Set of all blob_keys present locally (index-only lookup, no
-      // blob_data loaded). Compare against each entry's imageKeys so we
-      // can flag entries whose photos didn't sync from another device.
+      // Which photos are really on this device? Compared against each entry's
+      // imageKeys, so we can flag entries still waiting for theirs.
       try {
-        const localKeys = new Set<string>(
-          (await db.image_blobs.orderBy('blob_key').uniqueKeys()) as unknown as string[]
-        )
+        // Older versions could save an empty box under a photo's name, so a name
+        // being here isn't enough: look for an actual picture. (Reading a row
+        // doesn't read the picture's bytes, only a handle to them.)
+        const localKeys = new Set<string>()
+        for (const row of await db.image_blobs.toArray()) if (isRealPhoto(row)) localKeys.add(row.blob_key)
         const missing: Record<string, number> = {}
         for (const entry of garageRecords) {
           if (!entry.imageKeys || entry.imageKeys.length === 0) continue
@@ -135,6 +139,21 @@ export default function GaslightGaragePage() {
   useEffect(() => {
     loadEntries()
   }, [loadEntries])
+
+  // 📷 Photos just arrived from the other device: refresh the flags, and forget
+  // the pictures we'd already loaded so an open entry picks up its new ones.
+  const [photosArrived, setPhotosArrived] = useState(0)
+  useEffect(() => {
+    const onArrived = () => { setEntryImages({}); setPhotosArrived(n => n + 1); loadEntries() }
+    window.addEventListener('chaos:photos-arrived', onArrived)
+    return () => window.removeEventListener('chaos:photos-arrived', onArrived)
+  }, [loadEntries])
+  useEffect(() => {
+    if (!photosArrived || !expandedEntry) return
+    const open = entries.find(e => e.id === expandedEntry)
+    if (open) loadEntryImages(open)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photosArrived])
 
   // Handle image selection
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -236,7 +255,7 @@ export default function GaslightGaragePage() {
     const urls: string[] = []
     for (const key of entry.imageKeys) {
       try {
-        const blob = await db.image_blobs.where('blob_key').equals(key).first()
+        const blob = (await db.image_blobs.where('blob_key').equals(key).toArray()).find(isRealPhoto)
         if (blob) {
           urls.push(URL.createObjectURL(blob.blob_data))
         }
@@ -257,18 +276,29 @@ export default function GaslightGaragePage() {
       // Delete the record. Try the per-entry key first (new format);
       // fall back to filtered-delete on the legacy shared key for
       // entries written by older builds.
-      const perEntryDeleted = await db.daily_data
+      //
+      // 🪦 The row becomes a "this was deleted" marker instead of vanishing. If it
+      // vanished, the next sync would see the other device's copy as new and bring
+      // the entry back, photo and all. The words are emptied out of the marker.
+      const now = getCurrentTimestamp()
+      const markDeleted = (rows: any[]) => Promise.all(rows.map(r => db.daily_data.update(r.id!, {
+        content: JSON.stringify({ id: entry.id, date: entry.date, title: '', description: '', tags: [], imageKeys: [] }),
+        tags: [],
+        metadata: { ...(r.metadata ?? {}), created_at: r.metadata?.created_at ?? now, updated_at: now, deleted_at: now },
+      } as any)))
+      const perEntry = await db.daily_data
         .where('[date+category+subcategory]')
         .equals([entry.date, CATEGORIES.USER, `gaslight-garage-${entry.id}`])
-        .delete()
-      if (perEntryDeleted === 0) {
+        .toArray()
+      await markDeleted(perEntry)
+      if (perEntry.length === 0) {
         // 🔐 read first, filter after (a filter inside the query can't decrypt)
         const old = (await db.daily_data.where('[date+category+subcategory]')
           .equals([entry.date, CATEGORIES.USER, 'gaslight-garage']).toArray())
           .filter((r: any) => {
             try { return (typeof r.content === 'string' ? JSON.parse(r.content) : r.content)?.id === entry.id } catch { return false }
           })
-        await db.daily_data.bulkDelete(old.map(r => r.id!))
+        await markDeleted(old)
       }
 
       await loadEntries()
@@ -306,10 +336,10 @@ export default function GaslightGaragePage() {
             Your medical evidence locker. Photos, screenshots, messages, receipts.
           </p>
           <p className="text-xs text-muted-foreground mt-2 max-w-xl mx-auto">
-            <span className="font-medium">📵 Note:</span> Photos are stored on
-            the device they were uploaded to. Entry text, dates, and tags sync
-            between devices, but photos stay local — entries with off-device
-            photos are flagged so you know to open the source device.
+            <span className="font-medium">📷 Note:</span> Photos sync between
+            your paired devices along with the entry. Both need the current
+            version of the app. An entry still waiting for a photo is marked 📵
+            until the next sync brings it over.
           </p>
         </header>
 
@@ -603,9 +633,9 @@ export default function GaslightGaragePage() {
                             <Badge
                               variant="outline"
                               className="text-xs border-amber-300 text-warning dark:border-amber-700"
-                              title="Photo(s) on this entry were uploaded on another device and didn't sync to this one. Open the source device to see them."
+                              title="Photo(s) on this entry are on another device and haven't arrived here yet. Sync the two devices to bring them over."
                             >
-                              📵 {missingPhotoCount[entry.id]} off-device
+                              📵 {missingPhotoCount[entry.id]} not here yet
                             </Badge>
                           )}
                         </div>
