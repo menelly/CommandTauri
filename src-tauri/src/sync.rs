@@ -20,8 +20,8 @@
 
 use crate::peers::{self, Peer, PeerStore};
 use crate::server::{
-    self, CachedSnapshot, InboxItem, PairQr, PairRequest, PairResponse, ServerState, SyncRequest,
-    SyncResponse,
+    self, CachedSnapshot, InboxItem, PairQr, PairRequest, PairResponse, PhotoExchange,
+    PhotoExchangeReply, ServerState, SyncRequest, SyncResponse,
 };
 use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
@@ -282,6 +282,7 @@ pub async fn sync_to_peer(
     pin: String,
     data: String,
     peer_store: State<'_, Arc<PeerStore>>,
+    server_state: State<'_, Arc<ServerState>>,
 ) -> Result<ToPeerResult, String> {
     let peer = peer_store
         .find(&peer_id)?
@@ -324,6 +325,7 @@ pub async fn sync_to_peer(
         pin_hash,
         timestamp: now_unix(),
         sender_device_name: hostname_string(),
+        sender_port: own_port(&server_state),
     };
     let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("serialize: {}", e))?;
 
@@ -402,6 +404,63 @@ pub async fn sync_to_peer(
         data: sync_resp.data,
         snapshot_age_secs: sync_resp.snapshot_age_secs,
     })
+}
+
+// =============================================================================
+// 📷 PHOTOS (see lib/photo-sync.ts for who asks what)
+// =============================================================================
+
+/// Our own listening port, so the other device can call us back. 0 = not running.
+fn own_port(server_state: &ServerState) -> u16 {
+    server_state.bound_port.lock().ok().and_then(|p| *p).unwrap_or(0)
+}
+
+/// Send one photo message to a paired device and bring its answer back. A photo that doesn't make
+/// it never counts against the pairing: the text sync alone decides if a device looks gone.
+#[tauri::command]
+pub async fn sync_photos_to_peer(
+    peer_id: String,
+    pin: String,
+    data: String,
+    peer_store: State<'_, Arc<PeerStore>>,
+    server_state: State<'_, Arc<ServerState>>,
+) -> Result<PhotoExchangeReply, String> {
+    let sorry = |reason: &str| PhotoExchangeReply { success: false, reason: reason.into(), data: None };
+    let Some(peer) = peer_store.find(&peer_id)? else { return Ok(sorry("peer_not_found")) };
+    let pin_hash = hash_pin(&pin);
+    if !subtle_eq(peer.pin_hash.as_bytes(), pin_hash.as_bytes()) {
+        return Ok(sorry("pin_mismatch"));
+    }
+    if peer.last_known_ip.is_empty() || peer.last_known_port == 0 {
+        return Ok(sorry("unreachable"));
+    }
+    let body = serde_json::to_vec(&PhotoExchange { data, pin_hash, sender_port: own_port(&server_state) })
+        .map_err(|e| format!("serialize: {}", e))?;
+    let auth = format!("{}:{}", peer_store.self_peer_id()?, hmac_b64(&peer.shared_secret, &body)?);
+    let sent = reqwest::Client::new()
+        .post(format!("http://{}:{}/photos", peer.last_known_ip, peer.last_known_port))
+        .header("X-Chaos-Auth", auth)
+        .header("Content-Type", "application/json")
+        .body(body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await;
+    match sent {
+        Err(_) => Ok(sorry("unreachable")),
+        Ok(r) if r.status().as_u16() == 404 => Ok(sorry("old_app")),
+        Ok(r) => Ok(r.json().await.unwrap_or_else(|_| sorry("unreachable"))),
+    }
+}
+
+/// The webview picks up a photo request the server announced with `chaos:photos-request`.
+#[tauri::command]
+pub fn sync_take_photo_request(id: u64, server_state: State<'_, Arc<ServerState>>) -> Result<Option<String>, String> {
+    server::take_photo_request(&server_state, id)
+}
+
+#[tauri::command]
+pub fn sync_answer_photo_request(id: u64, ok: bool, data: String, server_state: State<'_, Arc<ServerState>>) -> Result<(), String> {
+    server::answer_photo_request(&server_state, id, ok, data)
 }
 
 // =============================================================================

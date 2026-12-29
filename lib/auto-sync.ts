@@ -16,6 +16,7 @@
 
 import { invoke } from "@tauri-apps/api/core"
 import { exportAllData, importData } from "@/lib/database/migration-helper"
+import { syncPhotosWithPeer, type PhotoSyncResult } from "@/lib/photo-sync"
 
 const PREF_KEY = "chaos-auto-sync"
 const LAST_RUN_KEY = "chaos-auto-sync-last-run"
@@ -55,7 +56,7 @@ export type AutoSyncOutcome =
       peers_succeeded: number
       pin_mismatches: { peer_name: string }[]
       unreachable: { peer_name: string; cleared: boolean }[]
-      successes: { peer_name: string; pulled_bytes: number }[]
+      successes: { peer_name: string; pulled_bytes: number; photos: PhotoSyncResult }[]
     }
 
 // =============================================================================
@@ -100,10 +101,11 @@ export async function renamePeer(peerId: string, newName: string): Promise<boole
  * Push the current database export into the Rust server's cached
  * snapshot. The server hands this back when a paired peer calls our
  * /sync endpoint. Safe to call frequently — only stored in memory on
- * the Rust side, no disk I/O for snapshots.
+ * the Rust side, no disk I/O for snapshots. Entries only: photos travel
+ * on their own afterwards (lib/photo-sync.ts).
  */
 export async function publishSnapshot(pin: string, deviceName?: string): Promise<void> {
-  const data = await exportAllData(pin)
+  const data = await exportAllData(pin, { photos: false })
   await invoke("sync_publish_snapshot", { data, pin, deviceName })
 }
 
@@ -150,11 +152,11 @@ export async function maybeRunAutoSync(pin: string): Promise<AutoSyncOutcome> {
     console.warn("[auto-sync] publishSnapshot failed:", err)
   }
 
-  const data = await exportAllData(pin)
+  const data = await exportAllData(pin, { photos: false })
 
   const pin_mismatches: { peer_name: string }[] = []
   const unreachable: { peer_name: string; cleared: boolean }[] = []
-  const successes: { peer_name: string; pulled_bytes: number }[] = []
+  const successes: { peer_name: string; pulled_bytes: number; photos: PhotoSyncResult }[] = []
 
   for (const peer of peers) {
     let result: ToPeerResult
@@ -173,7 +175,8 @@ export async function maybeRunAutoSync(pin: string): Promise<AutoSyncOutcome> {
     if (result.success && result.data) {
       try {
         await importData(result.data)
-        successes.push({ peer_name: result.peer_name, pulled_bytes: result.data.length })
+        const photos = await syncPhotosWithPeer(peer.peer_id, pin)
+        successes.push({ peer_name: result.peer_name, pulled_bytes: result.data.length, photos })
       } catch (err) {
         console.warn(`[auto-sync] import from ${peer.peer_name} failed:`, err)
       }
