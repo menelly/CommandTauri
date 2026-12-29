@@ -780,7 +780,7 @@ export function GeneralSeizureModal({ isOpen, onClose, onSave, editingEntry, ini
                   value={attachmentImages}
                   onChange={setAttachmentImages}
                   label="EEG screenshots, video stills, photos (Optional)"
-                  helpText="Attach EEG report screenshots, video stills of the seizure, or other documentation. Stored locally only."
+                  helpText="Attach EEG report screenshots, video stills of the seizure, or other documentation. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>

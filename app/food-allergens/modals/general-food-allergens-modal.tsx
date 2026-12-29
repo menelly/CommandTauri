@@ -567,7 +567,7 @@ export function GeneralFoodAllergensModal({ isOpen, onClose, onSave, editingEntr
                   value={attachmentImages}
                   onChange={setAttachmentImages}
                   label="Photos of hives, food labels, ingredient lists (Optional)"
-                  helpText="Photo evidence helps allergists. Stored locally only."
+                  helpText="Photo evidence helps allergists. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>

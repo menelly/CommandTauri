@@ -9,7 +9,7 @@
  * (save, export to text, wipe, import) and compare the bytes.
  *
  * 🔒 Every "picture" here is made-up bytes. 🧪 It runs in node on a pretend
- * IndexedDB, not in a phone's browser.
+ * IndexedDB with stand-in encryption, not in a phone's browser.
  *
  * Run: npm test
  */
@@ -24,6 +24,30 @@ const store = new Map<string, string>()
   clear: () => store.clear(),
   key: (i: number) => Array.from(store.keys())[i] ?? null,
   get length() { return store.size },
+}
+
+import * as nodeCrypto from 'crypto'
+
+// --- the immediate-answer encryption stand-in (why: see pin-leak.golden.test.ts) ----------------
+{
+  const subtle: any = (globalThis as any).crypto.subtle
+  const realImportKey = subtle.importKey.bind(subtle)
+  subtle.importKey = async (format: any, data: any, alg: any, ...rest: any[]) =>
+    alg === 'PBKDF2' || alg?.name === 'PBKDF2' ? { pbkdf2Material: Buffer.from(data) } : realImportKey(format, data, alg, ...rest)
+  subtle.deriveKey = async (params: any, material: any) =>
+    ({ aesKey: nodeCrypto.pbkdf2Sync(material.pbkdf2Material, Buffer.from(params.salt), 1000, 32, 'sha256') })
+  subtle.encrypt = (params: any, key: any, data: any) => {
+    const cipher = nodeCrypto.createCipheriv('aes-256-gcm', key.aesKey, Buffer.from(params.iv))
+    const out = Buffer.concat([cipher.update(Buffer.from(data)), cipher.final(), cipher.getAuthTag()])
+    return Promise.resolve(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength))
+  }
+  subtle.decrypt = (params: any, key: any, data: any) => {
+    const buf = Buffer.from(data)
+    const decipher = nodeCrypto.createDecipheriv('aes-256-gcm', key.aesKey, Buffer.from(params.iv))
+    decipher.setAuthTag(buf.subarray(buf.length - 16))
+    const out = Buffer.concat([decipher.update(buf.subarray(0, buf.length - 16)), decipher.final()])
+    return Promise.resolve(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength))
+  }
 }
 
 import { deriveSession, namespaceForPin } from '../database/session-crypto'
@@ -124,6 +148,29 @@ async function main() {
   const tight = JSON.parse(await (exportAllData as any)(undefined, { maxPhotoBytes: 1000 }))
   check('too many pictures: keeps what fits and counts the rest', tight.image_blobs.length === 1 && tight.photos_left_out === 1)
   check('...and the words are still all there', Array.isArray(tight.daily_data) && Array.isArray(tight.user_tags))
+
+  say('\n6. Deleting Garage evidence on one device')
+  const entry = (deleted: boolean, at: string) => ({
+    date: '2026-05-06', category: 'user', subcategory: 'gaslight-garage-e1',
+    content: JSON.stringify(deleted ? { id: 'e1', imageKeys: [] } : { id: 'e1', title: 'made up', imageKeys: ['small'] }),
+    metadata: { created_at: at, updated_at: at, ...(deleted ? { deleted_at: at } : {}) },
+  })
+  const incoming = (r: any) => JSON.stringify({ version: '1.1', daily_data: [r] })
+  const rowsNow = async () => (await db.daily_data.toArray()).filter(r => r.subcategory === 'gaslight-garage-e1')
+  await db.image_blobs.clear()
+  await db.image_blobs.add(row('small', small) as any)
+  await db.image_blobs.add(row('other', small) as any)
+  await importData(incoming(entry(false, '2026-05-06T10:00:00.000Z')))
+  check('(the entry is here to begin with)', (await rowsNow()).length === 1)
+  await importData(incoming(entry(true, '2026-05-06T11:00:00.000Z')))
+  check('a newer delete removes the entry here', (await rowsNow()).length === 0)
+  check('...and its photo', (await rowsFor('small')).length === 0)
+  check('...and nobody else\'s photo', (await rowsFor('other')).length === 1)
+  // This device deleted it; the other device still has the live copy.
+  await db.daily_data.add(entry(true, '2026-05-06T11:00:00.000Z') as any)
+  await importData(incoming(entry(false, '2026-05-06T10:00:00.000Z')))
+  const after = await rowsNow()
+  check('a deleted entry does not come back from the other device', after.length === 1 && !!after[0].metadata?.deleted_at)
 
   say(`\n${failed === 0 ? '✅ photo-bytes goldens passed' : `❌ photo-bytes goldens: ${failed} FAILED`}`)
   process.exit(failed === 0 ? 0 : 1)
