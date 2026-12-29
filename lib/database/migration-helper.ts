@@ -223,6 +223,12 @@ export async function exportAllData(
   }
 }
 
+/** Saved content as an object, whether it was stored as text or not. Unreadable = null. */
+function asObject(content: unknown): any {
+  if (typeof content !== 'string') return content ?? null;
+  try { return JSON.parse(content) } catch { return null }
+}
+
 /**
  * Import data from backup or sync payload.
  *
@@ -276,9 +282,14 @@ export async function importData(jsonData: string): Promise<void> {
             if (record.metadata?.deleted_at) {
               // Incoming tombstone is newer — propagate the deletion. Garage evidence
               // takes its photos with it: deleting on one device means deleted here too.
-              const gone: any = typeof existing.content === 'string'
-                ? (() => { try { return JSON.parse(existing.content) } catch { return null } })()
-                : existing.content;
+              const gone: any = asObject(existing.content);
+              // Entries from before May 2026 all share one name per day, so two devices
+              // can hold two DIFFERENT entries here. The marker says which one it means;
+              // if it isn't this one, leave this one alone. (builderAce's catch.)
+              if (record.subcategory === 'gaslight-garage' && asObject(record.content)?.id !== gone?.id) {
+                dailySkipped++;
+                continue;
+              }
               if (record.subcategory?.startsWith('gaslight-garage') && Array.isArray(gone?.imageKeys)) {
                 for (const key of gone.imageKeys) await db.image_blobs.where('blob_key').equals(key).delete();
               }

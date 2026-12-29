@@ -26,6 +26,7 @@ import { useToast } from "@/hooks/use-toast"
 import { generateMedicalReport } from "@/lib/pdf-report-generator"
 import { isDisabilityRow, isEmploymentRow, isMissedWorkRow, withoutTags } from "@/lib/services/report-facts"
 import { unpackTrackerEntries } from "@/lib/services/tracker-entries"
+import { evidenceFromRows, loadEvidence, type EvidenceChoice } from "@/lib/services/report-evidence"
 import { medicationsForReport } from "@/lib/services/report-medications"
 import { loadDiabetesRange } from "@/modules/trackers/body/diabetes/diabetes-days"
 import { MY_VARIANTS_SUBCATEGORY } from "@/lib/genetics/variant-types"
@@ -237,13 +238,20 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   const [workRecords, setWorkRecords] = useState<number | null>(null)
   useEffect(() => {
     if (step !== 2) return
-    getAllCategoryData(CATEGORIES.USER).then((rows: any) => setWorkRecords((rows || []).filter((r: any) => {
-      const sub = String(r.subcategory || '')
-      return !r.metadata?.deleted_at && (isMissedWorkRow(sub) || isEmploymentRow(sub) || isDisabilityRow(sub))
-    }).length)).catch(() => setWorkRecords(null))
+    getAllCategoryData(CATEGORIES.USER).then((rows: any) => {
+      setEvidenceList(evidenceFromRows(rows || []))
+      setWorkRecords((rows || []).filter((r: any) => {
+        const sub = String(r.subcategory || '')
+        return !r.metadata?.deleted_at && (isMissedWorkRow(sub) || isEmploymentRow(sub) || isDisabilityRow(sub))
+      }).length)
+    }).catch(() => setWorkRecords(null))
   }, [step]) // eslint-disable-line react-hooks/exhaustive-deps
   // 🧬 Off every single time, for every audience. In the US, life and disability insurers may still use it.
   const [includeGenetics, setIncludeGenetics] = useState(false)
+  // 📷 Garage evidence is ticked one entry at a time, and starts with nothing ticked: an entry can be
+  // about the very person who's getting this report.
+  const [evidenceList, setEvidenceList] = useState<EvidenceChoice[]>([])
+  const [evidencePicked, setEvidencePicked] = useState<string[]>([])
   const [passwordProtect, setPasswordProtect] = useState(false)
   const [pdfPassword, setPdfPassword] = useState('')
   const [dateRangeStart, setDateRangeStart] = useState('')
@@ -261,6 +269,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   useEffect(() => {
     if (isOpen) {
       setStep(1)
+      setEvidencePicked([])
       const start = new Date()
       start.setDate(start.getDate() - 90)
       setDateRangeStart(formatDateForStorage(start))
@@ -278,6 +287,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   // When audience changes, update defaults
   useEffect(() => {
     setIncludeGenetics(false)
+    setEvidencePicked([]) // picked for one reader isn't picked for another
     if (audience === 'attorney') {
       setIncludeWorkDisability(true)
       setIncludeJournal(false)
@@ -493,8 +503,12 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
         customTrackers = { definitions: customDefinitions, entries: customEntries as any[] }
       }
 
+      // 📷 Only what's ticked, whatever its date: these were chosen by hand.
+      const evidence = await loadEvidence(evidenceList.filter(e => evidencePicked.includes(e.id)))
+
       // Generate PDF client-side
       const blob = generateMedicalReport({
+        evidence,
         demographics,
         painScale,
         providerName,
@@ -881,6 +895,29 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                   </div>
                   <Switch id="report-includeGenetics" aria-describedby="report-genetics-note" checked={includeGenetics} onCheckedChange={setIncludeGenetics} />
                 </div>
+                {evidenceList.length > 0 && (
+                  <fieldset>
+                    <legend className="text-sm font-medium">Photos and evidence from Gaslight Garage</legend>
+                    <p className="text-xs text-muted-foreground mb-2">
+                      Pick the ones to print, from any date. Nothing is picked for you, in case one is about the person reading this.
+                    </p>
+                    <div className="max-h-48 overflow-y-auto space-y-1">
+                      {evidenceList.map(e => (
+                        <label key={e.id} className="flex items-center gap-2 text-sm cursor-pointer min-h-[2rem]">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 shrink-0"
+                            checked={evidencePicked.includes(e.id)}
+                            onChange={() => setEvidencePicked(prev => prev.includes(e.id) ? prev.filter(x => x !== e.id) : [...prev, e.id])}
+                          />
+                          <span>
+                            {e.title} <span className="text-muted-foreground">({e.date}{e.imageKeys.length ? `, ${e.imageKeys.length} attached` : ''})</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
                 {(audience === 'attorney' || audience === 'personal') && (
                   <div className="flex items-center justify-between">
                     <div>
@@ -946,6 +983,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                       includeLabs && 'Labs',
                       includeTimeline && 'Timeline',
                       includeGenetics && 'My Known Variants',
+                      evidencePicked.length > 0 && `Gaslight Garage (${evidencePicked.length})`,
                       includeWorkDisability && 'Work & Disability',
                     ].filter(Boolean).join(', ') || 'Tracker data only'}
                   </p>

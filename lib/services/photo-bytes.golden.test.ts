@@ -53,6 +53,7 @@ import * as nodeCrypto from 'crypto'
 import { deriveSession, namespaceForPin } from '../database/session-crypto'
 import { db, initializeDatabase } from '../database/dexie-db'
 import { exportAllData, importData } from '../database/migration-helper'
+import { evidenceFromRows, fitPhoto } from './report-evidence'
 
 // Looked up softly, so this same file can run against the old code and fail there.
 let pb: any = {}
@@ -171,6 +172,30 @@ async function main() {
   await importData(incoming(entry(false, '2026-05-06T10:00:00.000Z')))
   const after = await rowsNow()
   check('a deleted entry does not come back from the other device', after.length === 1 && !!after[0].metadata?.deleted_at)
+
+  say('\n7. Two different old entries that share one name')
+  const old = (id: string, deleted: boolean, at: string) => ({
+    date: '2026-05-05', category: 'user', subcategory: 'gaslight-garage',
+    content: JSON.stringify({ id, title: deleted ? '' : id, imageKeys: deleted ? [] : ['other'] }),
+    metadata: { created_at: at, updated_at: at, ...(deleted ? { deleted_at: at } : {}) },
+  })
+  const oldRows = async () => (await db.daily_data.toArray()).filter(r => r.subcategory === 'gaslight-garage')
+  await importData(incoming(old('desktop-one', false, '2026-05-05T10:00:00.000Z')))
+  await importData(incoming(old('phone-one', true, '2026-05-05T11:00:00.000Z')))
+  check('deleting the phone\'s entry leaves the desktop\'s different one alone', (await oldRows()).length === 1)
+  check('...and its photo', (await rowsFor('other')).length === 1)
+  await importData(incoming(old('desktop-one', true, '2026-05-05T12:00:00.000Z')))
+  check('deleting that very entry still works', (await oldRows()).length === 0 && (await rowsFor('other')).length === 0)
+
+  say('\n8. Evidence for the printed report')
+  const list = evidenceFromRows([
+    { ...entry(false, 'x') }, { ...entry(true, 'x'), subcategory: 'gaslight-garage-e2' },
+    { subcategory: 'gaslight-garage-e3', content: '{broken' }, { subcategory: 'demographics', content: '{"id":"no"}' },
+  ])
+  check('live entries only: no deleted, broken or unrelated rows', list.length === 1 && list[0].id === 'e1')
+  const tall = fitPhoto(1200, 1600, 520, 420), tiny = fitPhoto(100, 50, 520, 420)
+  check('a tall photo keeps its shape and fits', Math.abs(tall.w / tall.h - 0.75) < 0.001 && tall.h <= 420 && tall.w <= 520)
+  check('a tiny photo is not blown up', tiny.w === 100 && tiny.h === 50)
 
   say(`\n${failed === 0 ? '✅ photo-bytes goldens passed' : `❌ photo-bytes goldens: ${failed} FAILED`}`)
   process.exit(failed === 0 ? 0 : 1)
