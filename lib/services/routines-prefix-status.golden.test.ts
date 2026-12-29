@@ -4,7 +4,7 @@
  * subcategoryPrefix without false positives.
  */
 import { getTrackable } from '../routines/trackable-registry'
-import { computeTrackerStatus } from '../routines/routine-status'
+import { buildLastLoggedMap, computeTrackerStatus } from '../routines/routine-status'
 import type { DailyDataRecord } from '../database/dexie-db'
 
 let passed = 0
@@ -53,6 +53,43 @@ for (const [id, prefix] of EXPECTED_PREFIXES) {
   const miss = computeTrackerStatus([record], 'unrelated', 'unrelated-')
   assert(`${id} does not cross-match unrelated prefix`, miss.loggedToday === false)
 }
+
+// Tombstone (soft-delete) guard: thyroid/adrenal/gu/ent/postpartum/lines-tubes
+// delete by setting metadata.deleted_at while leaving content intact.
+const thyroid = getTrackable('thyroid')!
+const deletedThyroid: DailyDataRecord = {
+  date: '2026-12-29',
+  category: 'tracker',
+  subcategory: 'thyroid-1735480000001',
+  content: { id: '1735480000001', timestamp: '2026-12-29T09:15:00.000Z', dose: '50mcg' },
+  metadata: {
+    created_at: '2026-12-29T09:15:00.000Z',
+    updated_at: '2026-12-29T09:20:00.000Z',
+    deleted_at: '2026-12-29T09:20:00.000Z',
+  },
+}
+const deletedStatus = computeTrackerStatus([deletedThyroid], thyroid.subcategory, thyroid.subcategoryPrefix)
+assert('deleted thyroid row (with content still present) is NOT loggedToday', deletedStatus.loggedToday === false)
+
+const deletedLastMap = buildLastLoggedMap([deletedThyroid], [thyroid])
+assert('buildLastLoggedMap skips deleted thyroid row (returns null)', deletedLastMap.thyroid === null)
+
+const liveThyroid: DailyDataRecord = {
+  date: '2026-12-29',
+  category: 'tracker',
+  subcategory: 'thyroid-1735480000002',
+  content: { id: '1735480000002', timestamp: '2026-12-29T08:00:00.000Z', dose: '50mcg' },
+  metadata: {
+    created_at: '2026-12-29T08:00:00.000Z',
+    updated_at: '2026-12-29T08:00:00.000Z',
+  },
+}
+const mixedLastMap = buildLastLoggedMap([deletedThyroid, liveThyroid], [thyroid])
+assert(
+  'buildLastLoggedMap uses older live row instead of newer deleted row',
+  mixedLastMap.thyroid === Date.parse('2026-12-29T08:00:00.000Z'),
+  `got ${mixedLastMap.thyroid}`
+)
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)

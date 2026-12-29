@@ -61,6 +61,7 @@ function latestEntryMs(record: DailyDataRecord): number | null {
  *  (Trackers only write a record when there's data, so this is safe.) */
 function recordHasLog(record: DailyDataRecord | undefined): boolean {
   if (!record) return false
+  if (record.metadata?.deleted_at) return false
   const c = record.content as unknown
   if (c == null) return false
   if (Array.isArray(c)) return c.length > 0                       // weather: raw array
