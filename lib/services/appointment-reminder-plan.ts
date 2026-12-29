@@ -20,6 +20,8 @@ export interface PlannedAppointmentAlarm {
   fireAt: Date
   title: string
   body: string
+  /** True when the requested N-days-before slot had already passed and we fell back to day-of. */
+  usedFallback: boolean
 }
 
 export const DISCREET_APPT_TITLE = 'Gentle reminder 💜'
@@ -27,6 +29,27 @@ export const DISCREET_APPT_BODY =
   'You have an upcoming item on your schedule. Open Chaos Command when you are ready.'
 
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/**
+ * Legacy pre-1.1.2 Dexie reminder id written by use-provider-records.ts.
+ * Cancelled on sync so upgraded users never get double reminders.
+ */
+export function legacyAppointmentReminderKey(planId: string): string {
+  return `appointment-${planId}`
+}
+
+/**
+ * Appointment alerts default ON when the user has never explicitly flipped the
+ * Settings switches off (missing/null = on, because each appointment already
+ * carries its own ticked 'remind me' checkbox). Only an explicit 'false' on
+ * either the master switch or the appointment switch disables them.
+ */
+export function isAppointmentAlertsEnabled(
+  masterRaw: string | null,
+  categoryRaw: string | null,
+): boolean {
+  return masterRaw !== 'false' && categoryRaw !== 'false'
+}
 
 /**
  * Parse a simple clock time ("09:00", "9:00 AM", "8am", "14:30") into 24h {hour, minute}.
@@ -56,20 +79,7 @@ export function parseClockTime(raw: string | undefined): { hour: number; minute:
   return null
 }
 
-/**
- * Compute the local fire time for an appointment alert:
- * - Default: 9:00 AM local time, `reminderDays` before `appointmentDate`.
- * - Same-day early-morning safeguard: when `reminderDays === 0` and
- *   `appointmentTime` is before 9:00 AM (e.g. an 8:00 AM appointment), fire
- *   1 hour before the appointment (clamped at 00:00) so the alert arrives
- *   BEFORE the visit rather than after it.
- * - Returns null if `appointmentDate` is missing or not a real YYYY-MM-DD date.
- */
-export function computeAppointmentFireAt(
-  appointmentDate: string,
-  reminderDays: number,
-  appointmentTime?: string,
-): Date | null {
+function parseLocalCalendarDate(appointmentDate: string): { year: number; month: number; day: number } | null {
   if (!appointmentDate) return null
   const m = appointmentDate.trim().match(ISO_DAY_RE)
   if (!m) return null
@@ -84,19 +94,57 @@ export function computeAppointmentFireAt(
   ) {
     return null
   }
+  return { year, month, day }
+}
 
+/**
+ * Compute the primary local fire time for an appointment alert:
+ * - Default: 9:00 AM local time, `reminderDays` before `appointmentDate`.
+ * - Same-day early-morning safeguard: when `reminderDays === 0` and
+ *   `appointmentTime` is at or before 9:00 AM (e.g. an 8:30 AM visit), fire
+ *   1 hour before the appointment so the alert arrives BEFORE the visit.
+ * - Returns null if `appointmentDate` is missing or not a real YYYY-MM-DD date.
+ */
+export function computeAppointmentFireAt(
+  appointmentDate: string,
+  reminderDays: number,
+  appointmentTime?: string,
+): Date | null {
+  const parts = parseLocalCalendarDate(appointmentDate)
+  if (!parts) return null
+
+  const probe = new Date(parts.year, parts.month - 1, parts.day, 9, 0, 0, 0)
   const daysBefore = Number.isFinite(reminderDays) ? Math.max(0, Math.floor(reminderDays)) : 0
   probe.setDate(probe.getDate() - daysBefore)
 
   if (daysBefore === 0) {
     const hm = parseClockTime(appointmentTime)
     if (hm && (hm.hour < 9 || (hm.hour === 9 && hm.minute === 0))) {
-      const targetHour = Math.max(0, hm.hour - 1)
-      probe.setHours(targetHour, hm.minute, 0, 0)
+      probe.setHours(Math.max(0, hm.hour - 1), hm.minute, 0, 0)
     }
   }
 
   return probe
+}
+
+/**
+ * Fallback fire time when the requested N-days-before slot has already passed
+ * (e.g. booked at 2 PM for tomorrow with "1 day before"):
+ * - If the appointment has a parseable clock time: 1 hour before the visit.
+ * - If there is no time: 9:00 AM on the appointment day.
+ */
+export function computeFallbackAppointmentFireAt(
+  appointmentDate: string,
+  appointmentTime?: string,
+): Date | null {
+  const parts = parseLocalCalendarDate(appointmentDate)
+  if (!parts) return null
+  const hm = parseClockTime(appointmentTime)
+  if (hm) {
+    const visit = new Date(parts.year, parts.month - 1, parts.day, hm.hour, hm.minute, 0, 0)
+    return new Date(visit.getTime() - 60 * 60 * 1000)
+  }
+  return new Date(parts.year, parts.month - 1, parts.day, 9, 0, 0, 0)
 }
 
 /**
@@ -121,7 +169,9 @@ export function buildAppointmentNotification(
 
 /**
  * Filter and plan future appointment alarms from a list of AppointmentPlans.
- * Skips disabled reminders, invalid dates, and alarms whose fire time is <= nowMs.
+ * Skips disabled reminders and invalid dates. If the primary N-days-before slot
+ * has already passed but the visit itself hasn't, falls back to 1 hour before
+ * the visit (or 9:00 AM that day if no time) with 'today' wording.
  */
 export function planAppointmentAlarms(
   plans: readonly AppointmentAlertInput[],
@@ -131,14 +181,29 @@ export function planAppointmentAlarms(
   const out: PlannedAppointmentAlarm[] = []
   for (const plan of plans) {
     if (!plan.reminderEnabled) continue
-    const fireAt = computeAppointmentFireAt(
+    const primary = computeAppointmentFireAt(
       plan.appointmentDate,
       plan.reminderDays,
       plan.appointmentTime,
     )
-    if (!fireAt || fireAt.getTime() <= nowMs) continue
-    const { title, body } = buildAppointmentNotification(plan, discreet)
-    out.push({ planId: plan.id, fireAt, title, body })
+    if (!primary) continue
+
+    if (primary.getTime() > nowMs) {
+      const { title, body } = buildAppointmentNotification(plan, discreet)
+      out.push({ planId: plan.id, fireAt: primary, title, body, usedFallback: false })
+      continue
+    }
+
+    // Primary slot already passed (e.g., booked at 2 PM for tomorrow with 1 day before).
+    // Fall back to 1 hour before the visit (or 9 AM that day if untimed) if still in the future.
+    const fallback = computeFallbackAppointmentFireAt(plan.appointmentDate, plan.appointmentTime)
+    if (fallback && fallback.getTime() > nowMs) {
+      const { title, body } = buildAppointmentNotification(
+        { ...plan, reminderDays: 0 },
+        discreet,
+      )
+      out.push({ planId: plan.id, fireAt: fallback, title, body, usedFallback: true })
+    }
   }
   out.sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime())
   return out

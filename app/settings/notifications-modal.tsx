@@ -47,8 +47,9 @@ interface NotificationsModalProps {
 
 export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps) {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false)
+  const [masterExplicitlyOff, setMasterExplicitlyOff] = useState(false)
   const [medicationReminders, setMedicationReminders] = useState(false)
-  const [appointmentAlerts, setAppointmentAlerts] = useState(false)
+  const [appointmentAlerts, setAppointmentAlerts] = useState(true)
   const [dailyCheckIns, setDailyCheckIns] = useState(false)
   const [discreet, setDiscreet] = useState(false)
   const [reminderTime, setReminderTime] = useState("20:00")
@@ -99,14 +100,17 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
     setBackupCadence(bs.cadence === "never" ? "entries" : bs.cadence)
     setBackupThreshold(bs.entryThreshold)
 
-    const savedNotificationsEnabled = localStorage.getItem('chaos-notifications-enabled') === 'true'
+    const rawMaster = localStorage.getItem('chaos-notifications-enabled')
+    const savedNotificationsEnabled = rawMaster === 'true'
     const savedMedicationReminders = localStorage.getItem('chaos-medication-reminders') === 'true'
-    const savedAppointmentAlerts = localStorage.getItem(APPOINTMENT_ALERTS_KEY) === 'true'
+    // Default ON when missing so existing users' per-appointment reminders keep working.
+    const savedAppointmentAlerts = localStorage.getItem(APPOINTMENT_ALERTS_KEY) !== 'false'
     const savedDailyCheckIns = localStorage.getItem('chaos-daily-checkins') === 'true'
     const savedReminderTime = localStorage.getItem('chaos-reminder-time') || '20:00'
     const savedReminderFrequency = localStorage.getItem('chaos-reminder-frequency') || 'daily'
 
     setNotificationsEnabled(savedNotificationsEnabled)
+    setMasterExplicitlyOff(rawMaster === 'false')
     setMedicationReminders(savedMedicationReminders)
     setAppointmentAlerts(savedAppointmentAlerts)
     setDiscreet(getPref(DISCREET_REMINDERS_KEY) === 'true')
@@ -144,6 +148,7 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
 
   const handleNotificationsToggle = (enabled: boolean) => {
     setNotificationsEnabled(enabled)
+    setMasterExplicitlyOff(!enabled)
     localStorage.setItem('chaos-notifications-enabled', enabled.toString())
 
     if (enabled) {
@@ -345,7 +350,7 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
               </div>
               <Switch aria-label="Discreet reminders" aria-describedby="discreet-note"
                 checked={discreet} onCheckedChange={handleDiscreetToggle}
-                disabled={!notificationsEnabled || (!medicationReminders && !appointmentAlerts)}
+                disabled={masterExplicitlyOff || (!medicationReminders && !appointmentAlerts)}
               />
             </div>
 
@@ -361,9 +366,9 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
                 </div>
               </div>
               <Switch aria-label="Appointment alerts"
-                checked={appointmentAlerts}
+                checked={appointmentAlerts && !masterExplicitlyOff}
                 onCheckedChange={handleAppointmentAlertsToggle}
-                disabled={!notificationsEnabled}
+                disabled={masterExplicitlyOff}
               />
             </div>
 

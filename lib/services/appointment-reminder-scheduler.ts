@@ -25,7 +25,11 @@ import type { AppointmentPlan } from '@/lib/appointments/provider-records'
 import { getNamespaceId, isDemoSession } from '@/lib/database/session-crypto'
 import { getPref } from '@/lib/prefs'
 import { DISCREET_REMINDERS_KEY } from '@/lib/services/medication-reminder-scheduler'
-import { planAppointmentAlarms } from '@/lib/services/appointment-reminder-plan'
+import {
+  isAppointmentAlertsEnabled,
+  legacyAppointmentReminderKey,
+  planAppointmentAlarms,
+} from '@/lib/services/appointment-reminder-plan'
 
 export const APPOINTMENT_ALERTS_KEY = 'chaos-appointment-alerts'
 export const APPOINTMENTS_CHANGED_EVENT = 'chaos-appointments-changed'
@@ -56,9 +60,9 @@ function writeManifest(keys: string[]): void {
 
 export function appointmentsCategoryOn(): boolean {
   if (typeof window === 'undefined') return false
-  return (
-    localStorage.getItem('chaos-notifications-enabled') === 'true' &&
-    localStorage.getItem(APPOINTMENT_ALERTS_KEY) === 'true'
+  return isAppointmentAlertsEnabled(
+    localStorage.getItem('chaos-notifications-enabled'),
+    localStorage.getItem(APPOINTMENT_ALERTS_KEY),
   )
 }
 
@@ -104,6 +108,11 @@ export async function syncAppointmentReminders(
   if (!force && fingerprint === _lastApptFingerprint) return _lastApptArmed
 
   await cancelAllAppointmentReminders()
+  // Cancel legacy pre-1.1.2 `appointment-<planId>` Dexie reminders for every plan
+  // so upgraded users never receive double notifications.
+  if (plans && plans.length > 0) {
+    await Promise.all(plans.map(p => cancelReminder(legacyAppointmentReminderKey(p.id))))
+  }
 
   if (!enabled) {
     _lastApptFingerprint = fingerprint
@@ -117,18 +126,21 @@ export async function syncAppointmentReminders(
 
   for (const alarm of planned) {
     const key = `appt-reminder-${whose()}-${alarm.planId}`
+    let scheduledOnOs = false
     if (mobile) {
-      const ok = await scheduleOsNotification({
+      scheduledOnOs = await scheduleOsNotification({
         key,
         title: alarm.title,
         body: alarm.body,
         fireAt: alarm.fireAt,
       })
-      if (ok) {
-        armedKeys.push(key)
-        armed++
-      }
+    }
+    if (scheduledOnOs) {
+      armedKeys.push(key)
+      armed++
     } else {
+      // Desktop OR mobile fallback (when OS permission/master isn't granted yet):
+      // still arm the in-app reminder so the user doesn't silently lose their alert.
       await scheduleReminder({
         id: key,
         title: alarm.title,

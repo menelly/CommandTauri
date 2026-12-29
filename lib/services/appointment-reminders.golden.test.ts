@@ -1,11 +1,15 @@
 /*
- * Golden tests for Appointment Alerts pure scheduling & discreet wording logic.
+ * Golden tests for Appointment Alerts pure scheduling, default-on gating,
+ * legacy key dedupe, same-day fallback, and discreet wording.
  */
 import {
   DISCREET_APPT_BODY,
   DISCREET_APPT_TITLE,
   buildAppointmentNotification,
   computeAppointmentFireAt,
+  computeFallbackAppointmentFireAt,
+  isAppointmentAlertsEnabled,
+  legacyAppointmentReminderKey,
   parseClockTime,
   planAppointmentAlarms,
 } from './appointment-reminder-plan'
@@ -25,13 +29,24 @@ function assert(name: string, cond: boolean, detail?: string) {
 
 console.log('Appointment reminders goldens:')
 
-// 1. Clock time parser
+// 1. Default-ON gating (missing keys mean ON; only explicit 'false' turns off)
+assert('both keys missing (null, null) -> ON', isAppointmentAlertsEnabled(null, null) === true)
+assert('master true, category missing -> ON', isAppointmentAlertsEnabled('true', null) === true)
+assert('master missing, category true -> ON', isAppointmentAlertsEnabled(null, 'true') === true)
+assert('explicit master false -> OFF', isAppointmentAlertsEnabled('false', 'true') === false)
+assert('explicit category false -> OFF', isAppointmentAlertsEnabled('true', 'false') === false)
+assert('explicit category false with null master -> OFF', isAppointmentAlertsEnabled(null, 'false') === false)
+
+// 2. Legacy pre-1.1.2 reminder key (cancelled during sync to prevent duplicates)
+assert('legacy key format matches pre-1.1.2 "appointment-<id>"', legacyAppointmentReminderKey('plan-42') === 'appointment-plan-42')
+
+// 3. Clock time parser
 assert('parses 24h "09:30"', JSON.stringify(parseClockTime('09:30')) === JSON.stringify({ hour: 9, minute: 30 }))
 assert('parses 12h "2:15 PM"', JSON.stringify(parseClockTime('2:15 PM')) === JSON.stringify({ hour: 14, minute: 15 }))
 assert('parses terse "8am"', JSON.stringify(parseClockTime('8am')) === JSON.stringify({ hour: 8, minute: 0 }))
 assert('rejects invalid "25:00"', parseClockTime('25:00') === null)
 
-// 2. Fire time computation
+// 4. Primary fire time computation
 const dayBefore = computeAppointmentFireAt('2026-12-30', 1, '14:00')
 assert(
   '1 day before fires at 9:00 AM local the prior day',
@@ -63,7 +78,65 @@ assert(
 assert('invalid calendar date (2026-02-30) returns null', computeAppointmentFireAt('2026-02-30', 1) === null)
 assert('blank date returns null', computeAppointmentFireAt('', 1) === null)
 
-// 3. Discreet vs standard wording
+// 5. Fallback when booked after N-days-before 9 AM has passed (e.g. booked at 2 PM for tomorrow)
+const booked2pm = new Date(2026, 11, 29, 14, 0, 0, 0).getTime()
+const tomorrowTimed = planAppointmentAlarms(
+  [
+    {
+      id: 'tmrw-timed',
+      providerName: 'Dr. Example',
+      appointmentDate: '2026-12-30',
+      appointmentTime: '11:00 AM',
+      reminderEnabled: true,
+      reminderDays: 1,
+    },
+  ],
+  booked2pm,
+  false
+)
+assert(
+  'booked at 2 PM for tomorrow 11 AM (1 day before) falls back to 10 AM tomorrow with "today" wording',
+  tomorrowTimed.length === 1 &&
+    tomorrowTimed[0].usedFallback === true &&
+    tomorrowTimed[0].fireAt.getDate() === 30 &&
+    tomorrowTimed[0].fireAt.getHours() === 10 &&
+    tomorrowTimed[0].fireAt.getMinutes() === 0 &&
+    tomorrowTimed[0].body.includes('today') &&
+    !tomorrowTimed[0].body.includes('tomorrow'),
+  JSON.stringify(tomorrowTimed)
+)
+
+const tomorrowUntimed = planAppointmentAlarms(
+  [
+    {
+      id: 'tmrw-untimed',
+      providerName: 'Dr. Example',
+      appointmentDate: '2026-12-30',
+      appointmentTime: '',
+      reminderEnabled: true,
+      reminderDays: 1,
+    },
+  ],
+  booked2pm,
+  false
+)
+assert(
+  'booked at 2 PM for tomorrow (no time, 1 day before) falls back to 9 AM tomorrow with "today" wording',
+  tomorrowUntimed.length === 1 &&
+    tomorrowUntimed[0].usedFallback === true &&
+    tomorrowUntimed[0].fireAt.getDate() === 30 &&
+    tomorrowUntimed[0].fireAt.getHours() === 9 &&
+    tomorrowUntimed[0].body.includes('today'),
+  JSON.stringify(tomorrowUntimed)
+)
+
+const untimedFallback = computeFallbackAppointmentFireAt('2026-12-30', undefined)
+assert(
+  'computeFallbackAppointmentFireAt without time returns 9:00 AM on visit day',
+  untimedFallback !== null && untimedFallback.getDate() === 30 && untimedFallback.getHours() === 9
+)
+
+// 6. Discreet vs standard wording
 const standard = buildAppointmentNotification(
   { providerName: 'Dr. Example', appointmentTime: '10:00 AM', reminderDays: 1 },
   false
@@ -83,7 +156,7 @@ assert(
     !discreet.body.toLowerCase().includes('appointment')
 )
 
-// 4. Plan filtering
+// 7. Plan filtering
 const nowMs = new Date(2026, 11, 29, 8, 0, 0, 0).getTime()
 const planned = planAppointmentAlarms(
   [
