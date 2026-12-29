@@ -23,7 +23,7 @@
  */
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -51,6 +51,14 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
     setLumenLanternOpen(false)
     onClose()
   }
+
+  // Also close child dialogs if the parent externally sets isOpen={false}.
+  useEffect(() => {
+    if (!isOpen) {
+      setNovaShellOpen(false)
+      setLumenLanternOpen(false)
+    }
+  }, [isOpen])
 
   const openExternalLink = (url: string) => {
     openExternal(url)

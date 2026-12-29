@@ -20,7 +20,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { getPref, getPrefNumber } from '@/lib/prefs'
+import { getNamespaceId } from '@/lib/database/session-crypto'
 import {
   LUMEN_LANTERN_QUOTE,
   NOVA_FORK_CAPTION,
@@ -28,12 +28,37 @@ import {
   shouldReduceEggMotion,
 } from '@/lib/services/lumen-lighthouse-egg'
 
+/**
+ * Strictly read-only preference lookup (zero localStorage writes / migrations).
+ * Mirrors lib/prefs.ts key order (per-profile `chaos-pref:<ns>:<key>`, then bare `<key>`)
+ * without triggering lib/prefs.ts lazy legacy migration.
+ */
+function readPrefReadOnly(key: string): string | null {
+  try {
+    const ns = getNamespaceId()
+    if (ns) {
+      const scoped = localStorage.getItem(`chaos-pref:${ns}:${key}`)
+      if (scoped !== null) return scoped
+    }
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function readPrefNumberReadOnly(key: string, fallback: number): number {
+  const raw = readPrefReadOnly(key)
+  if (raw === null) return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
 function readReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return true
   return shouldReduceEggMotion({
     noAnimationsClass: document.body.classList.contains('no-animations'),
-    animationsPref: getPref('chaos-animations'),
-    bounceIntensity: getPrefNumber('chaos-bounce-intensity', 10),
+    animationsPref: readPrefReadOnly('chaos-animations'),
+    bounceIntensity: readPrefNumberReadOnly('chaos-bounce-intensity', 10),
     prefersReducedMotion: Boolean(
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ),
@@ -151,8 +176,19 @@ export function LumenHarborLanternDialog({
   const [still, setStill] = useState(true)
 
   useEffect(() => {
-    if (open) {
-      setStill(readReducedMotion())
+    if (!open) return
+    const update = () => setStill(readReducedMotion())
+    update()
+
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update)
+      return () => mq.removeEventListener('change', update)
+    }
+    if (typeof mq.addListener === 'function') {
+      mq.addListener(update)
+      return () => mq.removeListener(update)
     }
   }, [open])
 
