@@ -28,6 +28,7 @@
  * Useful if we need to preserve any existing data.
  */
 
+import { importPackedPhotos, isRealPhoto, packPhoto, type PackedPhoto } from './photo-bytes'
 import { db, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
 import { getNamespaceId } from './session-crypto';
 import { rekeyImportedKey } from '../profile-key';
@@ -149,13 +150,44 @@ function collectSyncableLocalStorage(profileId: string): Record<string, string> 
   return out;
 }
 
-export async function exportAllData(_pin?: string): Promise<string> {
+/**
+ * The most picture data one backup file will carry. The whole file is a single
+ * piece of text in memory (and gets wrapped again when it's encrypted), so past
+ * this a phone can run out of room and lose the WHOLE backup, words included.
+ */
+export const MAX_BACKUP_PHOTO_BYTES = 150 * 1024 * 1024
+
+/**
+ * Everything in this profile, as text.
+ *
+ * `photos: true` (the default, for backups) packs the pictures too.
+ * `photos: false` (for device sync) sends none: a dozen phone photos would push
+ * the words past sync's size limit, so pictures travel separately (photo-sync.ts).
+ *
+ * If the pictures are too big for one file, the words still get saved and
+ * `photos_left_out` says how many pictures didn't fit, so a screen can say so.
+ */
+export async function exportAllData(
+  _pin?: string,
+  opts: { photos?: boolean; maxPhotoBytes?: number } = {},
+): Promise<string> {
   try {
     // 🔐 The Nightscout token row stays on this device: a plain export can be read by anyone holding the
     // file, and leaving the whole row out means a restore can't blank a token that's already there.
     const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings');
     const allTags = await db.user_tags.toArray();
-    const allImages = await db.image_blobs.toArray();
+    const { photos: withPhotos = true, maxPhotoBytes = MAX_BACKUP_PHOTO_BYTES } = opts;
+    const allImages: PackedPhoto[] = [];
+    let photosLeftOut = 0;
+    if (withPhotos) {
+      let used = 0;
+      for (const row of await db.image_blobs.toArray()) {
+        if (!isRealPhoto(row)) continue; // an empty box from an old sync: nothing to save
+        if (used + row.blob_data.size > maxPhotoBytes) { photosLeftOut++; continue; }
+        used += row.blob_data.size;
+        allImages.push(await packPhoto(row));
+      }
+    }
 
     // Which profile's small settings to pack: ALWAYS the hashed id of whoever is
     // unlocked. The `_pin` argument is ignored on purpose (older callers still
@@ -169,6 +201,7 @@ export async function exportAllData(_pin?: string): Promise<string> {
       daily_data: allData,
       user_tags: allTags,
       image_blobs: allImages,
+      ...(photosLeftOut ? { photos_left_out: photosLeftOut } : {}),
       local_storage: collectSyncableLocalStorage(effectiveProfileId),
     };
 
@@ -190,8 +223,8 @@ export async function exportAllData(_pin?: string): Promise<string> {
  * - daily_data: identity = [date + category + subcategory]. Newer
  *   metadata.updated_at wins (last-writer-wins).
  * - user_tags: identity = tag_name. Newer created_at wins.
- * - image_blobs: identity = blob_key. Content-addressed, skip if
- *   key already exists.
+ * - image_blobs: identity = blob_key. A real picture already here is
+ *   kept; an empty box is replaced (see photo-bytes.ts).
  *
  * Incoming device-local IDs get stripped so Dexie assigns fresh ones.
  *
@@ -266,16 +299,11 @@ export async function importData(jsonData: string): Promise<void> {
     }
 
     if (Array.isArray(payload.image_blobs)) {
-      for (const raw of payload.image_blobs) {
-        const { id: _incomingId, ...blob } = raw;
-        const existing = await db.image_blobs.where('blob_key').equals(blob.blob_key).first();
-        if (!existing) {
-          await db.image_blobs.add(blob);
-          blobsInserted++;
-        } else {
-          blobsSkipped++;
-        }
-      }
+      // Older versions sent pictures as empty boxes ({}). Those get skipped here,
+      // and a box already sitting in this device is replaced by the real picture.
+      const got = await importPackedPhotos(payload.image_blobs);
+      blobsInserted += got.added + got.healed;
+      blobsSkipped += got.skipped;
     }
 
     // localStorage user-data section (v1.1+). Each key has a defined
