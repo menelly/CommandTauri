@@ -74,6 +74,17 @@ export interface UseDailyDataReturn {
   error: string | null;
 }
 
+/** Saves to the same slot wait for each other, so two quick first saves can't both think they're
+ *  first and leave two copies (where the older one keeps showing). Found by Nova, 2026-12-29. */
+const slotLines = new Map<string, Promise<unknown>>();
+function afterEarlierSaves<T>(slot: string, job: () => Promise<T>): Promise<T> {
+  const mine = (slotLines.get(slot) ?? Promise.resolve()).then(job);
+  const quiet = mine.catch(() => {});
+  slotLines.set(slot, quiet);
+  void quiet.then(() => { if (slotLines.get(slot) === quiet) slotLines.delete(slot); });
+  return mine;
+}
+
 export function useDailyData(): UseDailyDataReturn {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,40 +174,47 @@ export function useDailyData(): UseDailyDataReturn {
 
       const now = getCurrentTimestamp();
 
-      // Check if record already exists
-      const existing = await getSpecificData(date, category, subcategory);
-      
-      if (existing) {
-        // Update existing record
-        await db.daily_data.update(existing.id!, {
-          content,
-          tags: tags || existing.tags,
-          metadata: {
-            created_at: existing.metadata?.created_at || now,
-            updated_at: now,
-            user_id: existing.metadata?.user_id || 'default-user',
-            version: (existing.metadata?.version || 1) + 1
-          }
-        });
-      } else {
-        // Create new record
-        const newRecord: Omit<DailyDataRecord, 'id'> = {
-          date,
-          category,
-          subcategory,
-          content,
-          tags: tags || [],
-          metadata: {
-            created_at: now,
-            updated_at: now,
-            user_id: 'default-user',
-            version: 1
-          }
-        };
-        
-        await db.daily_data.add(newRecord);
-      }
-      
+      await afterEarlierSaves(JSON.stringify([date, category, subcategory]), async () => {
+        // Is there already one? Read it straight from the database: if the READ fails, the save has to
+        // fail out loud too. (getSpecificData turns a failed read into "nothing there", and then this
+        // added a second copy, said "saved", and the old words kept showing.)
+        const existing = await db.daily_data
+          .where(['date', 'category', 'subcategory'])
+          .equals([date, category, subcategory])
+          .first();
+
+        if (existing) {
+          // Update existing record
+          await db.daily_data.update(existing.id!, {
+            content,
+            tags: tags || existing.tags,
+            metadata: {
+              created_at: existing.metadata?.created_at || now,
+              updated_at: now,
+              user_id: existing.metadata?.user_id || 'default-user',
+              version: (existing.metadata?.version || 1) + 1
+            }
+          });
+        } else {
+          // Create new record
+          const newRecord: Omit<DailyDataRecord, 'id'> = {
+            date,
+            category,
+            subcategory,
+            content,
+            tags: tags || [],
+            metadata: {
+              created_at: now,
+              updated_at: now,
+              user_id: 'default-user',
+              version: 1
+            }
+          };
+
+          await db.daily_data.add(newRecord);
+        }
+      });
+
       console.log(`💾 DEXIE: Saved ${date}/${category}/${subcategory}`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to save data';
@@ -206,7 +224,7 @@ export function useDailyData(): UseDailyDataReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [getSpecificData]);
+  }, []);
 
   const updateData = useCallback(async (id: number, content: any, tags?: string[]): Promise<void> => {
     if (isDemoSandbox()) return; // demo: don't persist visitor writes
