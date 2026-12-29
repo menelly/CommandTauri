@@ -19,6 +19,7 @@ import {
   cancelOsNotification,
   scheduleReminder,
   cancelReminder,
+  processReminderQueue,
 } from '@/lib/services/notification-service'
 import { isMobilePlatform } from '@/lib/platform'
 import type { AppointmentPlan } from '@/lib/appointments/provider-records'
@@ -103,9 +104,18 @@ export async function syncAppointmentReminders(
       p.providerName,
       p.reminderEnabled,
       p.reminderDays,
+      p.updatedAt,
     ]),
   ])
   if (!force && fingerprint === _lastApptFingerprint) return _lastApptArmed
+
+  // Flush any due in-app reminders (e.g. app opened at 9:20 with a 9:00 reminder
+  // still inside the ticker's grace window) BEFORE cancelling/reconciling.
+  try {
+    await processReminderQueue()
+  } catch {
+    /* non-fatal */
+  }
 
   await cancelAllAppointmentReminders()
   // Cancel legacy pre-1.1.2 `appointment-<planId>` Dexie reminders for every plan

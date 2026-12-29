@@ -78,8 +78,9 @@ assert(
 assert('invalid calendar date (2026-02-30) returns null', computeAppointmentFireAt('2026-02-30', 1) === null)
 assert('blank date returns null', computeAppointmentFireAt('', 1) === null)
 
-// 5. Fallback when booked after N-days-before 9 AM has passed (e.g. booked at 2 PM for tomorrow)
-const booked2pm = new Date(2026, 11, 29, 14, 0, 0, 0).getTime()
+// 5. Fallback when booked late (updatedAt > primary 9 AM) vs. already-fired reminder
+const booked2pmDate = new Date(2026, 11, 29, 14, 0, 0, 0)
+const booked2pm = booked2pmDate.getTime()
 const tomorrowTimed = planAppointmentAlarms(
   [
     {
@@ -89,13 +90,14 @@ const tomorrowTimed = planAppointmentAlarms(
       appointmentTime: '11:00 AM',
       reminderEnabled: true,
       reminderDays: 1,
+      updatedAt: booked2pmDate.toISOString(),
     },
   ],
   booked2pm,
   false
 )
 assert(
-  'booked at 2 PM for tomorrow 11 AM (1 day before) falls back to 10 AM tomorrow with "today" wording',
+  'booked late -> one, an hour before (2 PM for tomorrow 11 AM -> 10 AM tomorrow with "today")',
   tomorrowTimed.length === 1 &&
     tomorrowTimed[0].usedFallback === true &&
     tomorrowTimed[0].fireAt.getDate() === 30 &&
@@ -104,6 +106,29 @@ assert(
     tomorrowTimed[0].body.includes('today') &&
     !tomorrowTimed[0].body.includes('tomorrow'),
   JSON.stringify(tomorrowTimed)
+)
+
+const bookedWeekEarlier = new Date(2026, 11, 20, 10, 0, 0, 0).toISOString()
+const openedDayOfVisit = new Date(2026, 11, 30, 8, 0, 0, 0).getTime()
+const alreadyFired = planAppointmentAlarms(
+  [
+    {
+      id: 'already-fired',
+      providerName: 'Dr. Example',
+      appointmentDate: '2026-12-30',
+      appointmentTime: '11:00 AM',
+      reminderEnabled: true,
+      reminderDays: 1,
+      updatedAt: bookedWeekEarlier,
+    },
+  ],
+  openedDayOfVisit,
+  false
+)
+assert(
+  'reminder already fired yesterday, app opened today -> nothing new',
+  alreadyFired.length === 0,
+  JSON.stringify(alreadyFired)
 )
 
 const tomorrowUntimed = planAppointmentAlarms(
@@ -115,13 +140,14 @@ const tomorrowUntimed = planAppointmentAlarms(
       appointmentTime: '',
       reminderEnabled: true,
       reminderDays: 1,
+      updatedAt: booked2pmDate.toISOString(),
     },
   ],
   booked2pm,
   false
 )
 assert(
-  'booked at 2 PM for tomorrow (no time, 1 day before) falls back to 9 AM tomorrow with "today" wording',
+  'booked late without time (2 PM for tomorrow) -> 9 AM tomorrow with "today" wording',
   tomorrowUntimed.length === 1 &&
     tomorrowUntimed[0].usedFallback === true &&
     tomorrowUntimed[0].fireAt.getDate() === 30 &&

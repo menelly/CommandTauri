@@ -13,6 +13,9 @@ export interface AppointmentAlertInput {
   appointmentTime?: string
   reminderEnabled: boolean
   reminderDays: number
+  /** ISO timestamp when this plan was last saved — gates late-booking fallback. */
+  updatedAt?: string
+  createdAt?: string
 }
 
 export interface PlannedAppointmentAlarm {
@@ -194,8 +197,13 @@ export function planAppointmentAlarms(
       continue
     }
 
-    // Primary slot already passed (e.g., booked at 2 PM for tomorrow with 1 day before).
-    // Fall back to 1 hour before the visit (or 9 AM that day if untimed) if still in the future.
+    // Primary slot already passed. Only arm the same-day fallback when the plan
+    // was actually booked/updated AFTER its primary reminder moment — never after
+    // a normal reminder already fired and the user merely reopened the app later.
+    const savedRaw = plan.updatedAt || plan.createdAt
+    const savedMs = savedRaw ? Date.parse(savedRaw) : NaN
+    if (!Number.isFinite(savedMs) || savedMs <= primary.getTime()) continue
+
     const fallback = computeFallbackAppointmentFireAt(plan.appointmentDate, plan.appointmentTime)
     if (fallback && fallback.getTime() > nowMs) {
       const { title, body } = buildAppointmentNotification(
