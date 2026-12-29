@@ -19,11 +19,11 @@ import {
   AppointmentReview,
   Provider,
   ProviderRecords,
-  appointmentDay,
   deleteProviderRecord,
   loadProviderRecords,
   saveProviderRecord,
 } from '@/lib/appointments/provider-records'
+import { APPOINTMENTS_CHANGED_EVENT } from '@/lib/services/appointment-reminder-scheduler'
 
 const EMPTY: ProviderRecords = { providers: [], plans: [], reviews: [] }
 
@@ -77,29 +77,6 @@ export function useProviderRecords() {
     }
   }
 
-  const addReminder = async (plan: AppointmentPlan) => {
-    try {
-      // 9am local time, that many days before. Morning, so it isn't a midnight ping.
-      const fireAt = appointmentDay(plan.appointmentDate)
-      fireAt.setDate(fireAt.getDate() - plan.reminderDays)
-      fireAt.setHours(9, 0, 0, 0)
-      if (fireAt.getTime() <= Date.now()) return // already gone by; nothing useful to say
-
-      const { scheduleReminder } = await import('@/lib/services/notification-service')
-      const days = plan.reminderDays
-      const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} day(s)`
-      await scheduleReminder({
-        id: `appointment-${plan.id}`,
-        title: `Appointment with ${plan.providerName}`,
-        body: `You have an appointment ${when}${plan.appointmentTime ? ` at ${plan.appointmentTime}` : ''}.`,
-        fireAt: fireAt.toISOString(),
-        source: `appointment-${plan.id}`,
-      })
-    } catch (error) {
-      console.error('Failed to create reminder:', error)
-    }
-  }
-
   const saveProvider = async (provider: Provider) => {
     await saveProviderRecord(store, 'provider', provider)
     await reload()
@@ -115,14 +92,21 @@ export function useProviderRecords() {
     // An edited appointment may have moved to another day: clear the old one first.
     if (before) await clearExtras(before)
     if (plan.addToCalendar) await addToCalendar(plan)
-    if (plan.reminderEnabled) await addReminder(plan)
     await reload()
+    // Let AppointmentReminderSync reconcile OS + desktop alarms under the real
+    // master, category, and discreet-mode switches.
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(APPOINTMENTS_CHANGED_EVENT))
+    }
   }
   const deletePlan = async (id: string) => {
     const before = records.plans.find(p => p.id === id)
     await deleteProviderRecord(store, 'plan', id)
     if (before) await clearExtras(before)
     await reload()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(APPOINTMENTS_CHANGED_EVENT))
+    }
   }
 
   const saveReview = async (review: AppointmentReview) => {

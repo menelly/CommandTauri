@@ -21,6 +21,7 @@ import KonamiEasterEgg from '@/components/konami-easter-egg'
 import ReminderTicker from '@/components/reminder-ticker'
 import DailyCheckinRouter from '@/components/daily-checkin-router'
 import MedicationReminderSync from '@/components/medication-reminder-sync'
+import AppointmentReminderSync from '@/components/appointment-reminder-sync'
 import DesktopReminderFirer from '@/components/desktop-reminder-firer'
 import PersonalizationWelcome from '@/components/personalization-welcome'
 import { Button } from '@/components/ui/button'
@@ -475,6 +476,7 @@ function AppContent({ children }: AppWrapperProps) {
       <ReminderTicker />
       <DailyCheckinRouter />
       <MedicationReminderSync />
+      <AppointmentReminderSync />
       <DesktopReminderFirer />
       <KonamiEasterEgg />
       {/* The one <Toaster /> lives in app/layout.tsx. A second one here made screen

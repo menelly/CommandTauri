@@ -26,6 +26,7 @@
 import { useState, useEffect } from "react"
 import { getPref, setPref } from "@/lib/prefs"
 import { DISCREET_REMINDERS_KEY } from "@/lib/services/medication-reminder-scheduler"
+import { APPOINTMENT_ALERTS_KEY } from "@/lib/services/appointment-reminder-scheduler"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -47,6 +48,7 @@ interface NotificationsModalProps {
 export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps) {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false)
   const [medicationReminders, setMedicationReminders] = useState(false)
+  const [appointmentAlerts, setAppointmentAlerts] = useState(false)
   const [dailyCheckIns, setDailyCheckIns] = useState(false)
   const [discreet, setDiscreet] = useState(false)
   const [reminderTime, setReminderTime] = useState("20:00")
@@ -99,12 +101,14 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
 
     const savedNotificationsEnabled = localStorage.getItem('chaos-notifications-enabled') === 'true'
     const savedMedicationReminders = localStorage.getItem('chaos-medication-reminders') === 'true'
+    const savedAppointmentAlerts = localStorage.getItem(APPOINTMENT_ALERTS_KEY) === 'true'
     const savedDailyCheckIns = localStorage.getItem('chaos-daily-checkins') === 'true'
     const savedReminderTime = localStorage.getItem('chaos-reminder-time') || '20:00'
     const savedReminderFrequency = localStorage.getItem('chaos-reminder-frequency') || 'daily'
 
     setNotificationsEnabled(savedNotificationsEnabled)
     setMedicationReminders(savedMedicationReminders)
+    setAppointmentAlerts(savedAppointmentAlerts)
     setDiscreet(getPref(DISCREET_REMINDERS_KEY) === 'true')
     setDailyCheckIns(savedDailyCheckIns)
     setReminderTime(savedReminderTime)
@@ -169,6 +173,13 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
     // Re-arm/cancel OS med alarms (the MedicationReminderSync component holds
     // the med list and reconciles on this event). Per-med times are set in the
     // Manage → Medications form; this is the category-level on/off.
+    window.dispatchEvent(new Event('chaos-notif-settings-changed'))
+  }
+
+  const handleAppointmentAlertsToggle = (enabled: boolean) => {
+    setAppointmentAlerts(enabled)
+    localStorage.setItem(APPOINTMENT_ALERTS_KEY, enabled.toString())
+    // Re-arm/cancel OS + desktop appointment alerts via AppointmentReminderSync.
     window.dispatchEvent(new Event('chaos-notif-settings-changed'))
   }
 
@@ -334,7 +345,7 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
               </div>
               <Switch aria-label="Discreet reminders" aria-describedby="discreet-note"
                 checked={discreet} onCheckedChange={handleDiscreetToggle}
-                disabled={!notificationsEnabled || !medicationReminders}
+                disabled={!notificationsEnabled || (!medicationReminders && !appointmentAlerts)}
               />
             </div>
 
@@ -349,14 +360,11 @@ export function NotificationsModal({ isOpen, onClose }: NotificationsModalProps)
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Badge variant="secondary">Coming Soon</Badge>
-                <Switch aria-label="Appointment alerts"
-                  // Nothing sends these yet, so the switch can't be turned on and trusted by mistake.
-                  checked={false}
-                  disabled
-                />
-              </div>
+              <Switch aria-label="Appointment alerts"
+                checked={appointmentAlerts}
+                onCheckedChange={handleAppointmentAlertsToggle}
+                disabled={!notificationsEnabled}
+              />
             </div>
 
             {/* Daily Check-ins */}

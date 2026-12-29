@@ -1,0 +1,148 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Lumen (Gemini)
+ *
+ * appointment-reminder-scheduler.ts — arms OS notifications (mobile) and
+ * in-app ticker reminders (desktop) from AppointmentPlan records, mirroring
+ * medication-reminder-scheduler.ts:
+ *   - Gated on master switch (`chaos-notifications-enabled`) AND category
+ *     switch (`chaos-appointment-alerts`).
+ *   - Profile-scoped manifest (`chaos-appt-reminder-keys:<namespace>`) so
+ *     signing into another PIN or demo mode never cancels another profile's alarms.
+ *   - Fingerprint guard so unchanged re-renders never churn live alarms.
+ *   - Honors `DISCREET_REMINDERS_KEY` (strips provider name & medical wording).
+ */
+"use client"
+
+import {
+  scheduleOsNotification,
+  cancelOsNotification,
+  scheduleReminder,
+  cancelReminder,
+} from '@/lib/services/notification-service'
+import { isMobilePlatform } from '@/lib/platform'
+import type { AppointmentPlan } from '@/lib/appointments/provider-records'
+import { getNamespaceId, isDemoSession } from '@/lib/database/session-crypto'
+import { getPref } from '@/lib/prefs'
+import { DISCREET_REMINDERS_KEY } from '@/lib/services/medication-reminder-scheduler'
+import { planAppointmentAlarms } from '@/lib/services/appointment-reminder-plan'
+
+export const APPOINTMENT_ALERTS_KEY = 'chaos-appointment-alerts'
+export const APPOINTMENTS_CHANGED_EVENT = 'chaos-appointments-changed'
+
+const MANIFEST_PREFIX = 'chaos-appt-reminder-keys'
+const manifestKey = (): string => `${MANIFEST_PREFIX}:${getNamespaceId() || 'none'}`
+const whose = (): string => (getNamespaceId() || 'none').slice(0, 8)
+
+function readManifest(): string[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(manifestKey())
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeManifest(keys: string[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.setItem(manifestKey(), JSON.stringify(keys))
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function appointmentsCategoryOn(): boolean {
+  if (typeof window === 'undefined') return false
+  return (
+    localStorage.getItem('chaos-notifications-enabled') === 'true' &&
+    localStorage.getItem(APPOINTMENT_ALERTS_KEY) === 'true'
+  )
+}
+
+/** Cancel every appointment reminder previously armed for the active profile. */
+export async function cancelAllAppointmentReminders(): Promise<void> {
+  const prior = readManifest()
+  await Promise.all(prior.flatMap(k => [cancelOsNotification(k), cancelReminder(k)]))
+  writeManifest([])
+}
+
+let _lastApptFingerprint: string | null = null
+let _lastApptArmed = 0
+
+/**
+ * Reconcile OS/ticker appointment reminders with the current appointment plans
+ * and settings toggles. Idempotent; returns the number of alarms armed.
+ */
+export async function syncAppointmentReminders(
+  plans: AppointmentPlan[],
+  force = false,
+): Promise<number> {
+  // Nobody signed in, or demo mode open: leave real profiles' alarms untouched.
+  if (!getNamespaceId() || isDemoSession()) return 0
+
+  const discreet = getPref(DISCREET_REMINDERS_KEY) === 'true'
+  const enabled = appointmentsCategoryOn()
+  const mobile = isMobilePlatform()
+
+  const fingerprint = JSON.stringify([
+    getNamespaceId(),
+    discreet,
+    enabled,
+    mobile,
+    (plans || []).map(p => [
+      p.id,
+      p.appointmentDate,
+      p.appointmentTime,
+      p.providerName,
+      p.reminderEnabled,
+      p.reminderDays,
+    ]),
+  ])
+  if (!force && fingerprint === _lastApptFingerprint) return _lastApptArmed
+
+  await cancelAllAppointmentReminders()
+
+  if (!enabled) {
+    _lastApptFingerprint = fingerprint
+    _lastApptArmed = 0
+    return 0
+  }
+
+  const planned = planAppointmentAlarms(plans || [], Date.now(), discreet)
+  const armedKeys: string[] = []
+  let armed = 0
+
+  for (const alarm of planned) {
+    const key = `appt-reminder-${whose()}-${alarm.planId}`
+    if (mobile) {
+      const ok = await scheduleOsNotification({
+        key,
+        title: alarm.title,
+        body: alarm.body,
+        fireAt: alarm.fireAt,
+      })
+      if (ok) {
+        armedKeys.push(key)
+        armed++
+      }
+    } else {
+      await scheduleReminder({
+        id: key,
+        title: alarm.title,
+        body: alarm.body,
+        fireAt: alarm.fireAt.toISOString(),
+        source: `appointment-${alarm.planId}`,
+      })
+      armedKeys.push(key)
+      armed++
+    }
+  }
+
+  writeManifest(armedKeys)
+  _lastApptFingerprint = fingerprint
+  _lastApptArmed = armed
+  return armed
+}
