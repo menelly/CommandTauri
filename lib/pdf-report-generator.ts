@@ -6,6 +6,7 @@
  * "Your data, your words, their language."
  */
 
+import { fitPhoto, type EvidenceForReport } from './services/report-evidence'
 import jsPDF from 'jspdf'
 import { getPersonalization, resolvedPronouns } from '@/lib/personalization'
 // Patterns engines — static imports (the old runtime require() inside a try/catch
@@ -372,6 +373,8 @@ interface ReportData {
   /** If set, the exported PDF is encrypted with this password (real PDF
    *  encryption) so the file isn't plaintext PHI at rest in Downloads. */
   encryptionPassword?: string
+  /** 📷 Gaslight Garage entries the person ticked by hand for THIS report (report-evidence.ts). */
+  evidence?: EvidenceForReport[]
 }
 
 // Helper class that tracks Y position and handles page breaks
@@ -528,6 +531,15 @@ class PDFWriter {
     const lines = this.doc.splitTextToSize(text, this.contentWidth)
     this.doc.text(lines, this.marginLeft, this.y)
     this.y += lines.length * 9 + 3 // 7pt note needs ~9pt line height (was 3.5)
+  }
+
+  /** One photo, whole and unstretched, moved to the next page if it won't fit on this one. */
+  photo(p: { dataUrl: string; width: number; height: number }) {
+    const pageRoom = this.doc.internal.pageSize.getHeight() - this.marginTop - this.marginBottom
+    const { w, h } = fitPhoto(p.width, p.height, this.contentWidth - 10, Math.min(420, pageRoom))
+    this.checkPage(h + 8)
+    this.doc.addImage(p.dataUrl, 'JPEG', this.marginLeft + 5, this.y, w, h)
+    this.y += h + 14
   }
 
   spacer(h: number = 6) {
@@ -3058,6 +3070,20 @@ export function generateMedicalReport(data: ReportData): Blob {
   // lead the report.)
   if (!isAttorney) {
     renderWorkSection()
+  }
+
+  // === 📷 PHOTOS AND EVIDENCE === (only what the person ticked by hand for this report)
+  if (data.evidence?.length) {
+    w.sectionHeader('Photos and Records Provided by the Patient')
+    for (const e of data.evidence) {
+      w.subSection(`${e.date}: ${e.title}`)
+      w.spacer(4)
+      if (e.provider) w.body(`Provider: ${e.provider}`)
+      if (e.description) for (const para of e.description.split(/\n+/)) if (para.trim()) w.body(para)
+      for (const p of e.photos) w.photo(p)
+      for (const n of e.notes) w.note(n)
+      w.spacer(8)
+    }
   }
 
   // === FOOTER ===

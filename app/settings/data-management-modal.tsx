@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Database, Download, Upload, Trash2 } from "lucide-react"
-import { exportAllData, importData } from "@/lib/database/migration-helper"
+import { exportAllData, importData, photosLeftOutNote } from "@/lib/database/migration-helper"
 import { encryptBackup, decryptBackup, downloadBackup, ENCRYPTED_BACKUP_FORMAT } from "@/lib/database/encrypted-export"
 import { openImportFile } from "@/lib/export-file"
 import { getNamespaceId, namespaceForPin, clearSessionKey, clearNamespacePointer } from "@/lib/database/session-crypto"
@@ -73,7 +73,7 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       alert(
         `✅ Saved: ${location || filename}\n\n` +
         'It\'s NOT encrypted — anyone with the file can read it. Move it somewhere safe ' +
-        'or delete it when you\'re done.'
+        'or delete it when you\'re done.' + photosLeftOutNote(json)
       )
     } catch (error) {
       console.error('JSON export failed:', error)
@@ -93,7 +93,7 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       const { saved, location } = await downloadBackup(filename, content)
       if (!saved) return // user cancelled the save picker — nothing written, don't claim success
       await recordBackup() // any export counts as a backup — reset the reminder clock
-      alert(`🔐 Encrypted backup saved: ${location || filename}\n\nKeep the password — it's the only way to open this file. The default (1234) is weak on purpose; set your own for anything you'll store or share.`)
+      alert(`🔐 Encrypted backup saved: ${location || filename}\n\nKeep the password — it's the only way to open this file. The default (1234) is weak on purpose; set your own for anything you'll store or share.${photosLeftOutNote(payloadJson)}`)
     } catch (error) {
       console.error('Encrypted export failed:', error)
       alert(`❌ Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`)

@@ -413,7 +413,7 @@ export function GeneralBathroomModal({ isOpen, onClose, onSave, editingEntry, in
                   value={photos}
                   onChange={setPhotos}
                   label="Photos / lab PDFs (Optional)"
-                  helpText="Photos of stool/urine for medical documentation, lab PDFs, etc. Stored locally only."
+                  helpText="Photos of stool/urine for medical documentation, lab PDFs, etc. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>

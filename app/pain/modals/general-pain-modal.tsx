@@ -694,7 +694,7 @@ export function GeneralPainModal({ isOpen, onClose, onSave, editingEntry, initia
                   value={attachmentImages}
                   onChange={setAttachmentImages}
                   label="Attachments (Optional)"
-                  helpText="Photos of swelling/bruising, lab PDFs, imaging reports. Stored locally only."
+                  helpText="Photos of swelling/bruising, lab PDFs, imaging reports. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>

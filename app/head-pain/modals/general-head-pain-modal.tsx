@@ -670,7 +670,7 @@ export function GeneralHeadPainModal({ isOpen, onClose, onSave, editingEntry, in
                   value={attachmentImages}
                   onChange={setAttachmentImages}
                   label="MRI/CT reports, lab PDFs, photos (Optional)"
-                  helpText="Imaging reports, photos of aura drawings, anything relevant. Stored locally only."
+                  helpText="Imaging reports, photos of aura drawings, anything relevant. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>
