@@ -181,7 +181,7 @@ export function DipstickModal({ isOpen, onClose, onSave, editingEntry }: Props) 
                   value={photos}
                   onChange={setPhotos}
                   label="Photo of the strip next to the bottle (Optional)"
-                  helpText="A photo of the strip held against the bottle's chart lets your doctor read it too. Stored locally only."
+                  helpText="A photo of the strip held against the bottle's chart lets your doctor read it too. Stays on your own devices."
                 />
               </CollapsibleContent>
             </Collapsible>
