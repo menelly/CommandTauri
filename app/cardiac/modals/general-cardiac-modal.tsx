@@ -460,7 +460,8 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
                 <SelectContent>
                   <SelectItem value="yes">Yes, I passed out</SelectItem>
                   <SelectItem value="no">No, I stayed awake</SelectItem>
-                  <SelectItem value="blank">Not recorded</SelectItem>
+                  {/* When the event type or a tick already says syncope, "Not recorded" would snap straight back to Yes */}
+                  {!isSyncope({ episodeType, symptoms }) && <SelectItem value="blank">Not recorded</SelectItem>}
                 </SelectContent>
               </Select>
 
