@@ -32,7 +32,36 @@ export const meanOrNull = (a: number[]): number | null =>
 // ─── ❤️ Fainting ────────────────────────────────────────────────────────────
 /** A full faint, however it was logged. "Pre-syncope (near-faint)" is not one. */
 export const isSyncope = (e: any): boolean =>
-  !!e && (e.episodeType === 'syncope' || !!e.locOccurred || list(e.symptoms).some(s => /^syncope\b/i.test(s.trim())))
+  !!e && (e.episodeType === 'syncope' || !!e.locOccurred || (num(e.locDurationMin) ?? 0) > 0 || list(e.symptoms).some(s => /^syncope\b/i.test(s.trim())))
+
+const minutesOut = (m: number): string => m < 1 ? `about ${Math.round(m * 60)} seconds` : `about ${m} minute${m === 1 ? '' : 's'}`
+
+// "Unknown" is left out on purpose: it tells a doctor nothing
+const FAINT_POSITION: Record<string, string> = {
+  standing: 'while standing', sitting: 'while sitting', lying: 'while lying down',
+  transitioning: 'while changing position', sleep: 'during sleep', exertion: 'during exertion',
+}
+
+/**
+ * One faint, told the way a cardiologist asks about it: how long, doing what, any warning,
+ * did anyone see, did you get hurt. Only says what was filled in. A blank stays blank.
+ */
+export const describeFaint = (e: any): string => {
+  if (!isSyncope(e)) return ''
+  const out: string[] = []
+  const mins = num(e.locDurationMin)
+  if (mins !== null && mins > 0) out.push(`unconscious ${minutesOut(mins)}`)
+  const position = FAINT_POSITION[e.positionAtOnset]
+  if (position) out.push(`started ${position}`)
+  const warning = list(e.prodromeSymptoms)
+  const felt = warning.filter(w => w !== 'No Warning')
+  if (felt.length) out.push(`warning signs: ${felt.join(', ').toLowerCase()}`)
+  else if (warning.length) out.push('no warning')
+  if (e.locWitnessed === true) out.push('someone saw it')
+  if (e.locWitnessed === false) out.push('nobody saw it')
+  if (typeof e.locInjury === 'string' && e.locInjury.trim()) out.push(`hurt: ${e.locInjury.trim()}`)
+  return out.join('; ')
+}
 
 // ─── 🤯 Head pain: rescue vs preventive ─────────────────────────────────────
 /** Medicines taken on a schedule to have FEWER headaches, not because of today's. */

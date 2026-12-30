@@ -6,7 +6,7 @@
  * 🔒 Every entry here is made up.
  */
 import {
-  describeFields, energyAfterMovement, EXTRA_SECTIONS, glucoseFacts, hasBloodInUrine, headPainRescueMeds, isAnaphylaxis, isCaudaEquinaPattern,
+  describeFaint, describeFields, energyAfterMovement, EXTRA_SECTIONS, glucoseFacts, hasBloodInUrine, headPainRescueMeds, isAnaphylaxis, isCaudaEquinaPattern,
   isDisabilityRow, isEmploymentRow, isMissedWorkRow, isMultiRescue, isSyncope, meanOrNull, medScheduleParts, movementEnergy, sensorFacts,
   neededEmergencyCare, usedEpinephrine, withoutTags,
 } from './report-facts'
@@ -24,6 +24,15 @@ check('the ticked symptom counts', isSyncope({ symptoms: ['Dizziness', 'Syncope 
 check('the episode type still counts', isSyncope({ episodeType: 'syncope' }), true)
 check('a near-faint is not a faint', isSyncope({ symptoms: ['Pre-syncope (near-faint)'] }), false)
 check('nothing said', [isSyncope({}), isSyncope(null)], [false, false])
+check('minutes out is a faint', [isSyncope({ locDurationMin: 2 }), isSyncope({ locDurationMin: 0 })], [true, false])
+check('the whole story', describeFaint({ episodeType: 'syncope', locDurationMin: 2, positionAtOnset: 'standing', prodromeSymptoms: ['Hot Flush', 'Sense of Doom'], locWitnessed: true, locInjury: 'left elbow' }),
+  'unconscious about 2 minutes; started while standing; warning signs: hot flush, sense of doom; someone saw it; hurt: left elbow')
+check('half a minute reads as seconds', describeFaint({ locDurationMin: 0.5 }), 'unconscious about 30 seconds')
+check('"No Warning" is an answer', describeFaint({ episodeType: 'syncope', prodromeSymptoms: ['No Warning'] }), 'no warning')
+check('a faint with nothing else filled in says nothing', describeFaint({ episodeType: 'syncope' }), '')
+check('nobody saw it is not the same as not asked', [describeFaint({ episodeType: 'syncope', locWitnessed: false }), describeFaint({ episodeType: 'syncope', locWitnessed: undefined })], ['nobody saw it', ''])
+check('positions read like English', ['sleep', 'transitioning', 'unknown'].map(p => describeFaint({ episodeType: 'syncope', positionAtOnset: p })), ['started during sleep', 'started while changing position', ''])
+check('a near-faint gets no faint story', describeFaint({ episodeType: 'presyncope', prodromeSymptoms: ['Dizziness'] }), '')
 
 console.log('\n🤯 head pain')
 check('the monthly shot is not a rescue', headPainRescueMeds({ rescueMedicationsTaken: ['cgrp-injectable', 'sumatriptan'] }), ['sumatriptan'])

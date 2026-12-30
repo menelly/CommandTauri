@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Activity, AlertCircle, Heart, TrendingUp, Zap } from 'lucide-react'
+import { isSyncope } from '@/lib/services/report-facts'
 import { format, subDays } from 'date-fns'
 import { useDailyData, CATEGORIES } from '@/lib/database'
 import { CardiacEntry } from './cardiac-types'
@@ -166,7 +167,7 @@ export function CardiacAnalytics({ refreshTrigger }: CardiacAnalyticsProps) {
     const caffeineCount = allEntries.filter(e => e.caffeineOnBoard).length
 
     // Syncope / LOC stats
-    const locCount = allEntries.filter(e => e.locOccurred || (e.locDurationMin && e.locDurationMin > 0)).length
+    const locCount = allEntries.filter(isSyncope).length // same rule as the printout, so the two always agree
     const locDurations = allEntries.map(e => e.locDurationMin).filter((v): v is number => typeof v === 'number' && v > 0)
     const avgLocDuration = locDurations.length ? (locDurations.reduce((a, b) => a + b, 0) / locDurations.length).toFixed(1) : null
 

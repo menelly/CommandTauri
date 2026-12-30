@@ -42,11 +42,13 @@ import {
   POSITION_OPTIONS,
   EPISODE_TYPES,
   DURATION_UNITS,
+  PRODROME_SYMPTOMS,
   getSeverityLabel,
   getSeverityColor,
   getRedFlagWarnings,
   getInterimMeasures
 } from '../cardiac-constants'
+import { isSyncope } from '@/lib/services/report-facts'
 import { TagInput } from '@/components/tag-input'
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 import { EcgStripUploader } from '../components/ecg-strip-uploader'
@@ -69,6 +71,12 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
   const [resolutionMethod, setResolutionMethod] = useState<string>('')
   const [durationValue, setDurationValue] = useState('')
   const [durationUnit, setDurationUnit] = useState('minutes')
+  // 🫨 Passing out: '' means nobody answered, and then we save nothing
+  const [passedOut, setPassedOut] = useState<'' | 'yes' | 'no'>('')
+  const [minutesOut, setMinutesOut] = useState('')
+  const [warningSigns, setWarningSigns] = useState<string[]>([])
+  const [someoneSaw, setSomeoneSaw] = useState<'' | 'yes' | 'no'>('')
+  const [hurt, setHurt] = useState('')
   const [erVisitRequired, setErVisitRequired] = useState(false)
   const [ecgStripImages, setEcgStripImages] = useState<string[]>([])
   const [notes, setNotes] = useState('')
@@ -83,6 +91,7 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
     position: false,
     resolution: false,
     duration: false,
+    faint: false,
     er: false,
     ecg: false,
     notes: false,
@@ -104,6 +113,11 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
       setTriggers(editingEntry.triggers || [])
       setPositionAtOnset(editingEntry.positionAtOnset || '')
       setResolutionMethod(editingEntry.resolutionMethod || '')
+      setPassedOut(editingEntry.locOccurred === undefined ? '' : editingEntry.locOccurred ? 'yes' : 'no')
+      setMinutesOut(editingEntry.locDurationMin?.toString() || '')
+      setWarningSigns(editingEntry.prodromeSymptoms || [])
+      setSomeoneSaw(editingEntry.locWitnessed === undefined ? '' : editingEntry.locWitnessed ? 'yes' : 'no')
+      setHurt(editingEntry.locInjury || '')
       setErVisitRequired(editingEntry.erVisitRequired || false)
       setEcgStripImages(editingEntry.ecgStripImages || [])
       if (editingEntry.duration) {
@@ -137,6 +151,11 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
     setResolutionMethod('')
     setDurationValue('')
     setDurationUnit('minutes')
+    setPassedOut('')
+    setMinutesOut('')
+    setWarningSigns([])
+    setSomeoneSaw('')
+    setHurt('')
     setErVisitRequired(false)
     setEcgStripImages([])
     setNotes('')
@@ -146,6 +165,15 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
   const toggleArr = (arr: string[], setter: (v: string[]) => void) => (item: string) => {
     setter(arr.includes(item) ? arr.filter(x => x !== item) : [...arr, item])
   }
+
+  // Picking "Syncope (LOC)" or ticking "Syncope (full faint)" already says yes
+  const fainted = passedOut === 'yes' || (passedOut === '' && isSyncope({ episodeType, symptoms }))
+
+  // "No Warning" and a warning sign can't both be true, so picking one clears the other
+  const toggleWarning = (sign: string) => setWarningSigns(prev =>
+    prev.includes(sign) ? prev.filter(s => s !== sign)
+      : sign === 'No Warning' ? ['No Warning']
+        : [...prev.filter(s => s !== 'No Warning'), sign])
 
   const handleSave = () => {
     const entryData: Omit<CardiacEntry, 'id'> = {
@@ -161,6 +189,12 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
       positionAtOnset: (positionAtOnset || undefined) as any,
       resolutionMethod: (resolutionMethod || undefined) as any,
       duration: durationValue && durationUnit ? `${durationValue} ${durationUnit}` : undefined,
+      // The faint details only go with a faint; the warning signs also fit a near-faint
+      locOccurred: fainted ? true : passedOut === 'no' ? false : undefined,
+      locDurationMin: fainted && parseFloat(minutesOut) > 0 ? parseFloat(minutesOut) : undefined,
+      prodromeSymptoms: warningSigns.length > 0 ? warningSigns : undefined,
+      locWitnessed: fainted && someoneSaw ? someoneSaw === 'yes' : undefined,
+      locInjury: fainted ? hurt.trim() || undefined : undefined,
       erVisitRequired,
       ecgStripImages: ecgStripImages.length > 0 ? ecgStripImages : undefined,
       notes: notes.trim() || undefined,
@@ -195,6 +229,8 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
               spo2AtEvent: spo2AtEvent ? parseInt(spo2AtEvent) : undefined,
               symptomSeverity: severity,
               symptoms,
+              locOccurred: fainted,
+              locDurationMin: fainted && parseFloat(minutesOut) > 0 ? parseFloat(minutesOut) : undefined,
             }
             const redFlags = getRedFlagWarnings(entryShape)
             const interimMeasures = getInterimMeasures(entryShape)
@@ -407,6 +443,57 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
                   </SelectContent>
                 </Select>
               </div>
+            </CollapsibleContent>
+          </Collapsible>
+
+          {/* 🫨 Passing out: the questions a cardiologist asks first */}
+          <Collapsible open={openSections.faint} onOpenChange={() => toggleSection('faint')}>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" className="w-full justify-between h-auto py-3">
+                <div className="flex items-center gap-2"><span className="font-medium">Did you pass out, or nearly? (Optional)</span></div>
+                {openSections.faint ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3 space-y-4">
+              <Select value={passedOut || (fainted ? 'yes' : '')} onValueChange={(v) => setPassedOut(v as 'yes' | 'no')}>
+                <SelectTrigger aria-label="Did you pass out?"><SelectValue placeholder="Did you pass out?" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="yes">Yes, I passed out</SelectItem>
+                  <SelectItem value="no">No, I stayed awake</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <div className="space-y-2">
+                <Label>What did you feel just before?</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  {PRODROME_SYMPTOMS.map(sign => (
+                    <div key={sign} className="flex items-center space-x-2">
+                      <Checkbox id={`warn-${sign}`} checked={warningSigns.includes(sign)} onCheckedChange={() => toggleWarning(sign)} />
+                      <Label htmlFor={`warn-${sign}`} className="text-sm">{sign}</Label>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {fainted && (
+                <>
+                  <div className="space-y-2">
+                    <Label htmlFor="minutes-out">About how many minutes were you out? (a guess is fine)</Label>
+                    <Input id="minutes-out" type="number" min="0" step="0.5" value={minutesOut} onChange={(e) => setMinutesOut(e.target.value)} placeholder="0.5 = 30 seconds" />
+                  </div>
+                  <Select value={someoneSaw} onValueChange={(v) => setSomeoneSaw(v as 'yes' | 'no')}>
+                    <SelectTrigger aria-label="Did anyone see it happen?"><SelectValue placeholder="Did anyone see it happen?" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="yes">Yes, someone saw it</SelectItem>
+                      <SelectItem value="no">No, nobody saw it</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <div className="space-y-2">
+                    <Label htmlFor="faint-hurt">Did anything get hurt?</Label>
+                    <Input id="faint-hurt" value={hurt} onChange={(e) => setHurt(e.target.value)} placeholder="Head, knee, elbow..." />
+                  </div>
+                </>
+              )}
             </CollapsibleContent>
           </Collapsible>
 

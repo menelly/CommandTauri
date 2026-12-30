@@ -95,6 +95,8 @@ export interface CardiacEntry {
   // LOC TRACKING (critical for syncope characterization)
   locOccurred?: boolean
   locDurationMin?: number // 0 if no LOC
+  locWitnessed?: boolean // did somebody see it? (undefined = not asked, not answered)
+  locInjury?: string // what got hurt in the fall, in the person's own words
   prodromePresent?: boolean
   prodromeDurationSec?: number
   prodromeSymptoms?: string[]

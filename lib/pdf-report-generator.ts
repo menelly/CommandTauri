@@ -27,7 +27,7 @@ import { unpackTrackerEntries } from '@/lib/services/tracker-entries'
 // 🔎 one place that knows every spot a person can write down the same fact
 import {
   describeFields, EXTRA_SECTIONS, glucoseFacts, hasBloodInUrine, isAnaphylaxis, isCaudaEquinaPattern, isMultiRescue,
-  energyAfterMovement, isSyncope, meanOrNull, medScheduleParts, sensorFacts, movementEnergy, neededEmergencyCare, usedEpinephrine,
+  energyAfterMovement, describeFaint, isSyncope, meanOrNull, medScheduleParts, sensorFacts, movementEnergy, neededEmergencyCare, usedEpinephrine,
 } from '@/lib/services/report-facts'
 import {
   CLASSIFICATION_OPTIONS, CLASSIFIED_BY_OPTIONS, formatEvidenceSummary, INHERITANCE_OPTIONS, labelFor, ZYGOSITY_OPTIONS,
@@ -1569,12 +1569,16 @@ export function generateMedicalReport(data: ReportData): Blob {
     const types: Record<string, number> = {}
     const rhythms: Record<string, number> = {}
     const hrPeaks: number[] = []
+    const faints: { date: string; story: string }[] = []
     for (const r of cardEntries) {
       const entries = Array.isArray(r.content?.entries) ? r.content.entries : [r.content]
       for (const e of entries) {
         if (!e) continue
         total++
-        if (isSyncope(e)) syncope++   // the ticked symptom counts too
+        if (isSyncope(e)) {   // the ticked symptom counts too
+          syncope++
+          faints.push({ date: String(e.date || r.date || ''), story: describeFaint(e) })
+        }
         if (e.rhythmType === 'VT') vt++
         if (e.erVisitRequired) er++
         if (Array.isArray(e.ecgStripImages) && e.ecgStripImages.length) ecgFiles += e.ecgStripImages.length
@@ -1585,6 +1589,10 @@ export function generateMedicalReport(data: ReportData): Blob {
     }
     w.body(`${plural(total, 'cardiac event')}. Syncope (full LOC): ${syncope}. ER required: ${er}. ECG strips uploaded: ${ecgFiles}.`)
     if (vt > 0) w.finding(`Ventricular tachycardia captured ${vt}× — urgent cardiology / EP consult.`)
+    // 🫨 Each faint with its story: how long, any warning, who saw it, what got hurt
+    for (const f of faints.filter(f => f.story).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10)) {
+      w.bulletBody(`Fainted ${f.date}`.trim(), f.story)
+    }
     if (syncope >= 2) w.finding(`Recurrent syncope (${syncope}×) — tilt-table or extended Holter indicated.`)
     if (hrPeaks.length) {
       const max = Math.max(...hrPeaks), min = Math.min(...hrPeaks)
