@@ -1590,7 +1590,9 @@ export function generateMedicalReport(data: ReportData): Blob {
     w.body(`${plural(total, 'cardiac event')}. Syncope (full LOC): ${syncope}. ER required: ${er}. ECG strips uploaded: ${ecgFiles}.`)
     if (vt > 0) w.finding(`Ventricular tachycardia captured ${vt}× — urgent cardiology / EP consult.`)
     // 🫨 Each faint with its story: how long, any warning, who saw it, what got hurt
-    for (const f of faints.filter(f => f.story).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10)) {
+    const told = faints.filter(f => f.story).sort((a, b) => b.date.localeCompare(a.date))
+    if (told.length > 10) w.body(`Details of the 10 most recent of ${told.length} faints with details recorded:`)
+    for (const f of told.slice(0, 10)) {
       w.bulletBody(`Fainted ${f.date}`.trim(), f.story)
     }
     if (syncope >= 2) w.finding(`Recurrent syncope (${syncope}×) — tilt-table or extended Holter indicated.`)

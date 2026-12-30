@@ -30,9 +30,10 @@ export const meanOrNull = (a: number[]): number | null =>
   a.length ? a.reduce((x, y) => x + y, 0) / a.length : null
 
 // ─── ❤️ Fainting ────────────────────────────────────────────────────────────
-/** A full faint, however it was logged. "Pre-syncope (near-faint)" is not one. */
+/** A full faint, however it was logged. "Pre-syncope (near-faint)" is not one.
+ *  If the person answered "No, I stayed awake", that wins over the event type and the ticks. */
 export const isSyncope = (e: any): boolean =>
-  !!e && (e.episodeType === 'syncope' || !!e.locOccurred || (num(e.locDurationMin) ?? 0) > 0 || list(e.symptoms).some(s => /^syncope\b/i.test(s.trim())))
+  !!e && e.locOccurred !== false && (e.episodeType === 'syncope' || !!e.locOccurred || (num(e.locDurationMin) ?? 0) > 0 || list(e.symptoms).some(s => /^syncope\b/i.test(s.trim())))
 
 const minutesOut = (m: number): string => m < 1 ? `about ${Math.round(m * 60)} seconds` : `about ${m} minute${m === 1 ? '' : 's'}`
 

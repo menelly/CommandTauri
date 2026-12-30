@@ -455,11 +455,12 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-3 space-y-4">
-              <Select value={passedOut || (fainted ? 'yes' : '')} onValueChange={(v) => setPassedOut(v as 'yes' | 'no')}>
+              <Select value={passedOut || (fainted ? 'yes' : '')} onValueChange={(v) => setPassedOut(v === 'blank' ? '' : v as 'yes' | 'no')}>
                 <SelectTrigger aria-label="Did you pass out?"><SelectValue placeholder="Did you pass out?" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="yes">Yes, I passed out</SelectItem>
                   <SelectItem value="no">No, I stayed awake</SelectItem>
+                  <SelectItem value="blank">Not recorded</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -481,11 +482,12 @@ export function GeneralCardiacModal({ isOpen, onClose, onSave, editingEntry }: C
                     <Label htmlFor="minutes-out">About how many minutes were you out? (a guess is fine)</Label>
                     <Input id="minutes-out" type="number" min="0" step="0.5" value={minutesOut} onChange={(e) => setMinutesOut(e.target.value)} placeholder="0.5 = 30 seconds" />
                   </div>
-                  <Select value={someoneSaw} onValueChange={(v) => setSomeoneSaw(v as 'yes' | 'no')}>
+                  <Select value={someoneSaw} onValueChange={(v) => setSomeoneSaw(v === 'blank' ? '' : v as 'yes' | 'no')}>
                     <SelectTrigger aria-label="Did anyone see it happen?"><SelectValue placeholder="Did anyone see it happen?" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="yes">Yes, someone saw it</SelectItem>
                       <SelectItem value="no">No, nobody saw it</SelectItem>
+                      <SelectItem value="blank">Not recorded</SelectItem>
                     </SelectContent>
                   </Select>
                   <div className="space-y-2">

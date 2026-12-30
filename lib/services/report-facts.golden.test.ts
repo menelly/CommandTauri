@@ -24,6 +24,7 @@ check('the ticked symptom counts', isSyncope({ symptoms: ['Dizziness', 'Syncope 
 check('the episode type still counts', isSyncope({ episodeType: 'syncope' }), true)
 check('a near-faint is not a faint', isSyncope({ symptoms: ['Pre-syncope (near-faint)'] }), false)
 check('nothing said', [isSyncope({}), isSyncope(null)], [false, false])
+check('"No, I stayed awake" wins', [isSyncope({ episodeType: 'syncope', locOccurred: false }), describeFaint({ episodeType: 'syncope', locOccurred: false, locDurationMin: 2 })], [false, ''])
 check('minutes out is a faint', [isSyncope({ locDurationMin: 2 }), isSyncope({ locDurationMin: 0 })], [true, false])
 check('the whole story', describeFaint({ episodeType: 'syncope', locDurationMin: 2, positionAtOnset: 'standing', prodromeSymptoms: ['Hot Flush', 'Sense of Doom'], locWitnessed: true, locInjury: 'left elbow' }),
   'unconscious about 2 minutes; started while standing; warning signs: hot flush, sense of doom; someone saw it; hurt: left elbow')
