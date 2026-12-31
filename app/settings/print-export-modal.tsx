@@ -24,7 +24,8 @@ import { useDailyData } from "@/lib/database/hooks/use-daily-data"
 import { CATEGORIES, formatDateForStorage, db } from "@/lib/database/dexie-db"
 import { useToast } from "@/hooks/use-toast"
 import { generateMedicalReport } from "@/lib/pdf-report-generator"
-import { isDisabilityRow, isEmploymentRow, isMissedWorkRow, withoutTags } from "@/lib/services/report-facts"
+import { isDisabilityRow, isEmploymentRow, isMissedWorkRow } from "@/lib/services/report-facts"
+import { ALWAYS_LEFT_OUT, isLeftOut, savedAnalysisFits, withoutTaggedRows } from "@/lib/services/report-leave-outs"
 import { unpackTrackerEntries } from "@/lib/services/tracker-entries"
 import { evidenceFromRows, loadEvidence, type EvidenceChoice } from "@/lib/services/report-evidence"
 import { medicationsForReport } from "@/lib/services/report-medications"
@@ -159,6 +160,9 @@ const isSensitive = (id: string) => SENSITIVE_TRACKERS.includes(id)
  */
 const OFF_UNLESS_CHOSEN = ['self-care']
 
+/** Labels the app puts on entries by itself (lab results, timeline). */
+const TAGS_THE_APP_ADDS = ['lab-results', 'auto-added', 'abnormal-only', 'medication', 'auto-from-tracker']
+
 /** Everything except the disclosures that need a deliberate decision. */
 const ALL_SAFE_TRACKERS = TRACKER_OPTIONS.map(t => t.id).filter(id => !isSensitive(id) && !OFF_UNLESS_CHOSEN.includes(id))
 
@@ -262,6 +266,11 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   // Step 3: Generate
   const [isGenerating, setIsGenerating] = useState(false)
 
+  // 📅 Backwards or missing dates used to make an empty report without a word about why.
+  const dateProblem = !dateRangeStart || !dateRangeEnd ? 'Pick both a start date and an end date.'
+    : dateRangeStart > dateRangeEnd ? 'The start date is after the end date, so the report would come out empty.'
+    : null
+
   // Derived report style from audience
   const reportStyle = audience === 'personal' ? 'human' : 'doctor'
 
@@ -318,19 +327,21 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   // Scan for available tags when entering step 2
   useEffect(() => {
     if (step === 2) {
-      // 🩸 diabetes lives on its own shelf ('health'), so its tags need their own look, or they can't be left out
+      // Every shelf the report reads from: a tag that isn't offered here can't be left out.
+      // 🩸 (Diabetes lives on its own, 'health'.)
       Promise.all([
-        getDateRange(dateRangeStart, dateRangeEnd, 'tracker'),
+        Promise.all(['tracker', 'user', 'journal', 'body', 'mind', 'custom'].map(c => getDateRange(dateRangeStart, dateRangeEnd, c))),
         loadDiabetesRange(dateRangeStart, dateRangeEnd),
-      ]).then(([rows, diabetes]) => {
-        const records = [...rows.filter((r: any) => !r?.metadata?.deleted_at), { content: { entries: diabetes } }]
+      ]).then(([shelves, diabetes]) => {
+        const records = [...shelves.flat().filter((r: any) => !r?.metadata?.deleted_at), { content: { entries: diabetes } }]
         const tagSet = new Set<string>()
         for (const r of records) {
           {
             for (const e of unpackTrackerEntries(r.content)) {
               if (e?.tags && Array.isArray(e.tags)) {
                 for (const tag of e.tags) {
-                  if (tag) tagSet.add(tag)
+                  // NOPE is always left out, and the app's own labels aren't anybody's choice to make
+                  if (tag && String(tag).trim().toLowerCase() !== ALWAYS_LEFT_OUT && !TAGS_THE_APP_ADDS.includes(tag)) tagSet.add(tag)
                 }
               }
             }
@@ -363,15 +374,19 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       // so every downstream section (trackers, meds, labs, timeline, journal)
       // inherits the deletion.
       const notDeleted = (r: any) => !r?.metadata?.deleted_at
-      const allTrackerData = (await getDateRange(dateRangeStart, dateRangeEnd, 'tracker')).filter(notDeleted)
-      const allUserData = (await getDateRange(dateRangeStart, dateRangeEnd, 'user')).filter(notDeleted)
+      // 🏷️ Same idea for tags: NOPE and anything the person ticked comes out here, at the door, so no
+      // section below has to remember to ask.
+      const forThisReport = (rows: any[]) => withoutTaggedRows((rows || []).filter(notDeleted), excludedTags)
+      const allTrackerData = forThisReport(await getDateRange(dateRangeStart, dateRangeEnd, 'tracker'))
+      const allUserData = forThisReport(await getDateRange(dateRangeStart, dateRangeEnd, 'user'))
       const allJournalData = includeJournal
-        ? (await getDateRange(dateRangeStart, dateRangeEnd, 'journal')).filter(notDeleted)
+        ? forThisReport(await getDateRange(dateRangeStart, dateRangeEnd, 'journal'))
         : []
       // 🩸 Diabetes lives under 'health', not 'tracker', so it needs its own trip to the shelf.
       // Handed over one row per entry, dated by the entry's own day.
       const diabetesRows = selectedTrackers.includes('diabetes')
         ? (await loadDiabetesRange(dateRangeStart, dateRangeEnd))
+          .filter(e => !isLeftOut(e, excludedTags))
           .map(e => ({ date: e.entry_date, subcategory: 'diabetes', content: { entries: [e] } }))
         : []
 
@@ -386,18 +401,10 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       // straight comparison silently contributed nothing while the toggle sat
       // there looking like it worked.
       const wantedKeys = selectedTrackers.flatMap(storageKeysFor)
-      let filteredTrackers: { date: string; subcategory: string; content: any }[] = [
+      const filteredTrackers: { date: string; subcategory: string; content: any }[] = [
         ...allTrackerData.filter(r => wantedKeys.some(k => r.subcategory === k || r.subcategory.startsWith(k + '-'))),
         ...diabetesRows,
       ]
-
-      // Apply tag exclusions — filter out entries with excluded tags
-      if (excludedTags.length > 0) {
-        // Works on every saved shape, and drops a row once nothing in it is left.
-        filteredTrackers = filteredTrackers
-          .map(r => ({ ...r, content: withoutTags(r.content, excludedTags) }))
-          .filter(r => r.content !== null)
-      }
 
       // Get demographics
       const allUserDataFull = await getAllCategoryData(CATEGORIES.USER)
@@ -424,8 +431,8 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       if (includeWorkDisability) {
         // Each record is its own row ("missed-work-<id>"). This used to look for the bare name,
         // found nothing, and put an empty section at the top of every lawyer's copy.
-        const rowsLike = (match: (sub: string) => boolean) => (allUserDataFull || [])
-          .filter((r: any) => notDeleted(r) && match(String(r.subcategory || '')))
+        const rowsLike = (match: (sub: string) => boolean) => forThisReport(allUserDataFull)
+          .filter((r: any) => match(String(r.subcategory || '')))
           .flatMap((r: any) => unpackTrackerEntries(r.content))
         const newestFirst = (key: string) => (a: any, b: any) => String(b[key] || '').localeCompare(String(a[key] || ''))
         // Missed days follow the report's dates. Jobs and applications are history, so all of them.
@@ -439,7 +446,8 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       }
 
       // 💊 Medications: every one of them, NOT just the ones added inside the report's dates (report-medications.ts)
-      const medications = medicationsForReport(await getAllCategoryData(CATEGORIES.TRACKER))
+      const everyTrackerRow = ((await getAllCategoryData(CATEGORIES.TRACKER)) || []).filter(notDeleted)
+      const medications = medicationsForReport(everyTrackerRow).filter(m => !isLeftOut(m, excludedTags))
 
       // Appointments (category 'user', subcategory appointment-plan-/appointment-review-)
       // — attendance evidence for SSDI care-engagement. From MANAGE (CHA-246).
@@ -449,20 +457,29 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       const appointments = [
         ...appointmentRecords.plans.map(p => ({ ...p, _kind: 'plan' })),
         ...appointmentRecords.reviews.map(r => ({ ...r, _kind: 'review' })),
-      ]
+      ].filter(a => !isLeftOut(a, excludedTags))
 
       // Latest Patterns-page analysis snapshot — the insights the user actually
       // generated and saw in-app. Per Ren (2026-06-11): when these exist they are
       // the PDF's pattern source of truth; the generator only computes fresh
       // engine runs as a fallback. (Generator is sync, Dexie is async — so the
       // fetch lives here with the rest of the data assembly.)
+      // 🚪 But only when this report leaves nothing out: that analysis read EVERY tracker, so it could
+      // tell a dentist about an anxiety tracker that was deliberately not ticked.
+      const untickedKeys = [
+        ...TRACKER_OPTIONS.filter(t => !selectedTrackers.includes(t.id)),
+        ...(audience === 'attorney' || specialty === 'ssdi' ? [{ id: 'self-care' }] : []), // the report drops it for these
+      ].flatMap(t => storageKeysFor(t.id))
       let patternSnapshot: { runAt: string; v1?: any; v2?: any } | undefined
       if (includePatterns) {
         try {
           const snap = (await db.pattern_snapshots.orderBy('run_at').toArray()).pop() // newest. (A reversed query can't decrypt.)
           if (snap?.snapshot_json) {
             const parsed = JSON.parse(snap.snapshot_json)
-            if (parsed?.v1 || parsed?.v2) {
+            const fits = savedAnalysisFits({
+              rows: everyTrackerRow, untickedKeys, chosenTags: excludedTags, runAt: snap.run_at, skippedNope: parsed?.skippedNope === true,
+            })
+            if (fits && (parsed?.v1 || parsed?.v2)) {
               patternSnapshot = { runAt: snap.run_at, v1: parsed.v1, v2: parsed.v2 }
             }
           }
@@ -492,8 +509,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
         const customCatData = (await Promise.all(
           ['body', 'mind', 'custom'].map(c => getDateRange(dateRangeStart, dateRangeEnd, c))
         )).flat()
-        const customEntries = customCatData
-          .filter(notDeleted)
+        const customEntries = forThisReport(customCatData)
           .filter((r: any) => typeof r.subcategory === 'string' && r.subcategory.startsWith('custom-'))
           .map((r: any) => {
             try { return { date: r.date, content: typeof r.content === 'string' ? JSON.parse(r.content) : r.content } }
@@ -523,15 +539,15 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
         })),
         sensorGlucose,
         geneticVariants: includeGenetics
-          ? (allUserDataFull || [])
-            .filter((r: any) => notDeleted(r) && String(r.subcategory || '').startsWith(`${MY_VARIANTS_SUBCATEGORY}-`))
+          ? forThisReport(allUserDataFull)
+            .filter((r: any) => String(r.subcategory || '').startsWith(`${MY_VARIANTS_SUBCATEGORY}-`))
             .flatMap((r: any) => unpackTrackerEntries(r.content))
             .filter((v: any) => v.scope !== 'family')
           : [],
         // every lab on file, so a slide that started before these dates still shows its earlier draws
         labHistory: includeLabs
-          ? (allUserDataFull || [])
-            .filter((r: any) => notDeleted(r) && r.subcategory?.startsWith('lab-results'))
+          ? forThisReport(allUserDataFull)
+            .filter((r: any) => r.subcategory?.startsWith('lab-results'))
             .flatMap((r: any) => unpackTrackerEntries(r.content).flatMap((c: any) =>
               (Array.isArray(c.results) ? c.results : []).map((x: any) => ({ ...x, date: x.date || c.date || r.date }))))
           : [],
@@ -747,6 +763,17 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                   <span className="self-center text-muted-foreground shrink-0">to</span>
                   <Input aria-label="End date" type="date" value={dateRangeEnd} onChange={e => setDateRangeEnd(e.target.value)} />
                 </div>
+                {dateProblem && (
+                  <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{dateProblem}</span>
+                    {dateRangeStart && dateRangeEnd && (
+                      <Button size="sm" variant="outline" onClick={() => { setDateRangeStart(dateRangeEnd); setDateRangeEnd(dateRangeStart) }}>
+                        Swap them
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -803,7 +830,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                 <div className="p-3 border rounded-lg">
                   <Label className="mb-2 block">Exclude entries with these tags</Label>
                   <p className="text-xs text-muted-foreground mb-2">
-                    Hide specific entries from your report (e.g., hide that cake from your endo)
+                    Hide specific entries from your report (e.g., hide that cake from your endo). Anything tagged NOPE is always left out.
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {availableTags.map(tag => (
@@ -939,7 +966,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                 <Button variant="outline" onClick={() => setStep(1)} className="flex-1">
                   <ChevronLeft className="h-4 w-4 mr-2" /> Back
                 </Button>
-                <Button onClick={() => setStep(3)} className="flex-1" disabled={selectedTrackers.length === 0}>
+                <Button onClick={() => setStep(3)} className="flex-1" disabled={selectedTrackers.length === 0 || !!dateProblem}>
                   Next: Generate <ChevronRight className="h-4 w-4 ml-2" />
                 </Button>
               </div>
@@ -995,7 +1022,9 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
                   <p className="text-xs text-foreground">
-                    This report is <strong>unencrypted medical data</strong> saved to your Downloads folder. Anyone with access to the file can read it. Password-protect it below before sharing or storing.
+                    {passwordProtect
+                      ? <>This report will need its password to open. You choose where to save it.</>
+                      : <>This report is <strong>unencrypted medical data</strong>, saved wherever you choose. Anyone with the file can read it. Password-protect it below before sharing or storing.</>}
                   </p>
                 </div>
                 <div className="flex items-center justify-between">

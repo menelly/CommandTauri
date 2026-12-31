@@ -34,7 +34,7 @@ check('the daily ticks are not medicines', medicationsForReport([{ date: '2026-1
 
 console.log('\n🖨️ and the print screen really asks for all of them')
 const modal = readFileSync('app/settings/print-export-modal.tsx', 'utf8')
-check('it hands over the whole tracker shelf', /medicationsForReport\(await getAllCategoryData\(CATEGORIES\.TRACKER\)\)/.test(modal), true)
+check('it hands over the whole tracker shelf', /everyTrackerRow = \(\(await getAllCategoryData\(CATEGORIES\.TRACKER\)\) \|\| \[\]\)\.filter\(notDeleted\)\s+const medications = medicationsForReport\(everyTrackerRow\)/.test(modal), true)
 
 console.log('\n📅 no start date given = none written down')
 const bridge = readFileSync('lib/mcp-bridge.ts', 'utf8')

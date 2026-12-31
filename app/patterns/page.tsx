@@ -30,6 +30,7 @@ import { useDailyData } from '@/lib/database'
 import { analyzeAllPatterns, PatternInsight } from '@/lib/pattern-engine'
 import { baseTrackerName } from '@/lib/symptom-labels'
 import { analyzeV2Patterns } from '@/lib/pattern-engine-v2'
+import { withoutTaggedRows } from '@/lib/services/report-leave-outs'
 import { db, formatDateForStorage, PatternSnapshot } from '@/lib/database/dexie-db'
 
 import Link from "next/link";
@@ -140,7 +141,7 @@ export default function PatternsPage() {
       const startDate = '2000-01-01'  // All time
 
       // Fetch ALL tracker data in one query, then split by subcategory
-      const allRecords = await getDateRange(startDate, endDate, 'tracker')
+      const allRecords = withoutTaggedRows(await getDateRange(startDate, endDate, 'tracker')) // NOPE means nope
 
       // Group by WHATEVER subcategory each record actually carries — no
       // allowlist. See NON_SYMPTOM_SUBCATEGORIES above for why this inverted:
@@ -183,7 +184,7 @@ export default function PatternsPage() {
           getDateRange(startDate, endDate, 'mind'),
           getDateRange(startDate, endDate, 'custom'),
         ])
-        for (const r of forgeBuckets.flat()) {
+        for (const r of withoutTaggedRows(forgeBuckets.flat())) {
           if (!r?.subcategory?.startsWith('custom-') || !r.content?.values) continue
           const trackerId = r.content.trackerId || r.subcategory.replace(/^custom-/, '')
           const kinds = fieldKindsByTracker.get(trackerId)
@@ -239,7 +240,7 @@ export default function PatternsPage() {
           window_days: 90,
           insight_count: totalInsights,
           high_priority_count: v2Results.highPriorityCount,
-          snapshot_json: JSON.stringify({ v1: v1Results, v2: v2Results }),
+          snapshot_json: JSON.stringify({ v1: v1Results, v2: v2Results, skippedNope: true }),
           summary,
           is_auto: false,
         })

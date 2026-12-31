@@ -441,23 +441,3 @@ export function describeFields(entries: any[], fields: ReportField[]): string[] 
   if (ticked.length) lines.push(`Also marked: ${ticked.join(', ')}`)
   return lines
 }
-
-// ─── 🏷️ Leaving things out ──────────────────────────────────────────────────
-/**
- * Drop entries carrying a tag the person chose to leave out, whatever shape the row was saved in.
- * (Before, this only worked on one of the five shapes: a GU or sleep entry tagged "private"
- * printed anyway.) Returns null when nothing in the row survives.
- */
-export function withoutTags(content: any, excluded: string[]): any | null {
-  const out = (e: any) => Array.isArray(e?.tags) && e.tags.some((tag: string) => excluded.includes(tag))
-  let c = content
-  if (typeof c === 'string') { try { c = JSON.parse(c) } catch { return content } }
-  if (!c || typeof c !== 'object') return content
-  if (Array.isArray(c)) { const keep = c.filter(e => !out(e)); return keep.length ? keep : null }
-  if (out(c)) return null
-  if (Array.isArray(c.entries)) {
-    const keep = c.entries.filter((e: any) => !out(e))
-    return keep.length ? { ...c, entries: keep } : null
-  }
-  return content
-}

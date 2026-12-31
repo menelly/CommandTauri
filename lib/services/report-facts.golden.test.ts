@@ -8,8 +8,9 @@
 import {
   describeFaint, describeFields, energyAfterMovement, EXTRA_SECTIONS, glucoseFacts, hasBloodInUrine, headPainRescueMeds, isAnaphylaxis, isCaudaEquinaPattern,
   isDisabilityRow, isEmploymentRow, isMissedWorkRow, isMultiRescue, isSyncope, meanOrNull, medScheduleParts, movementEnergy, sensorFacts,
-  neededEmergencyCare, usedEpinephrine, withoutTags,
+  neededEmergencyCare, usedEpinephrine,
 } from './report-facts'
+import { isLeftOut, savedAnalysisFits, withoutTaggedRows, withoutTags } from './report-leave-outs'
 import { dosesByName, summarizeAdherence } from '../medications/adherence'
 
 let failed = 0
@@ -116,6 +117,24 @@ check('bare list', withoutTags([priv, ok], ['private']), [ok])
 check('one entry per row', withoutTags(priv, ['private']), null)
 check('one entry, saved as text', withoutTags(JSON.stringify(priv), ['private']), null)
 check('untagged stays', withoutTags(ok, ['private']), ok)
+check('NOPE is left out without being ticked, any spelling', [' Nope ', 'NOPE', 'nope'].map(t => withoutTags({ entries: [{ tags: [t] }, ok] })), [1, 2, 3].map(() => ({ entries: [ok] })))
+check('I KNOW stays in: it is real data', isLeftOut({ tags: ['I KNOW'] }), false)
+check('an empty day stays an empty day', [withoutTags([], ['private']), withoutTags({ entries: [] }, ['private'])], [[], { entries: [] }])
+check('words that are not JSON stay (a journal entry)', withoutTags('dear diary', ['private']), 'dear diary')
+const lastOneWasPrivate = { subcategory: 'pain', tags: ['private'], content: { entries: [{ id: 1 }, { id: 2, tags: ['private'] }] } }
+check("a row's tags belong to its last entry, so they never speak for the others", withoutTaggedRows([lastOneWasPrivate], ['private']).map(r => r.content.entries.length), [1])
+check('one entry with its tags on the row: left out', withoutTaggedRows([{ tags: ['nope'], content: { text: 'x' } }]), [])
+
+// may the report reprint the saved analysis of everything?
+const row = (subcategory: string, tags: string[] = [], updated_at = '2026-01-01') => ({ subcategory, content: { tags }, metadata: { updated_at } })
+const fits = (o: any) => savedAnalysisFits({ rows: [row('pain'), row('anxiety-7')], untickedKeys: [], chosenTags: [], runAt: '2026-02-01', skippedNope: true, ...o })
+check('nothing left out: yes', fits({}), true)
+check('an unticked tracker that has entries: no', fits({ untickedKeys: ['anxiety'] }), false)
+check('an unticked tracker with nothing in it: yes', fits({ untickedKeys: ['seizure'] }), true)
+check('a tag was chosen: no', fits({ chosenTags: ['private'] }), false)
+check('NOPE that the analysis already skipped: yes', fits({ rows: [row('pain', ['nope'])] }), true)
+check('NOPE added after the analysis: no', fits({ rows: [row('pain', ['nope'], '2026-03-01')] }), false)
+check('NOPE and an older analysis that read everything: no', fits({ rows: [row('pain', ['nope'])], skippedNope: false }), false)
 
 console.log(failed ? `\n❌ ${failed} failed` : '\n✅ report-facts: all good')
 process.exit(failed ? 1 : 0)

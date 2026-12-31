@@ -19,7 +19,7 @@ import { encryptBackup, decryptBackup, downloadBackup, ENCRYPTED_BACKUP_FORMAT }
 import { openImportFile } from "@/lib/export-file"
 import { getNamespaceId, namespaceForPin, clearSessionKey, clearNamespacePointer } from "@/lib/database/session-crypto"
 import { deleteCurrentProfile } from "@/lib/database/dexie-db"
-import { cancelAllMedicationReminders } from "@/lib/services/medication-reminder-scheduler"
+import { cancelAllMedicationReminders, leaveAlarmsForNextSignIn } from "@/lib/services/medication-reminder-scheduler"
 import { cancelAllAppointmentReminders } from "@/lib/services/appointment-reminder-scheduler"
 import { recordBackup } from "@/lib/backup-reminder"
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
@@ -52,13 +52,12 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
   const [showAdvancedExport, setShowAdvancedExport] = useState(false)  // hide unencrypted JSON behind intent
 
   // Plain JSON export — unencrypted, human-readable. Warn first (it's medical data in the
-  // clear) and confirm where it saved (otherwise it lands silently in Downloads).
+  // clear) and confirm where it saved.
   const handleExportJson = async () => {
     const ok = await confirm({
       title: '⚠️ This export is NOT encrypted',
       description:
-        'Anyone who opens the file can read all your medical data, and it saves to your ' +
-        'Downloads folder in plain text.\n\n' +
+        'It saves as plain text, so anyone who opens the file can read all your medical data.\n\n' +
         'For a protected copy, use "Export Encrypted Backup" instead.',
       confirmText: 'Export unencrypted',
       cancelText: 'Cancel',
@@ -184,9 +183,9 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
     try {
       // ⏰ Alarms first, while we still know whose they are: the phone holds them outside the app, so
       // without this it would keep announcing the medicines of a profile that no longer exists.
-      await cancelAllMedicationReminders()
-      await cancelAllAppointmentReminders()
+      const stuckAlarms = [...await cancelAllMedicationReminders(), ...await cancelAllAppointmentReminders()]
       const { openElsewhere } = await deleteCurrentProfile()
+      leaveAlarmsForNextSignIn(stuckAlarms)
       // Drop the session so the app reopens at the locked screen, not this profile:
       // wipe the in-memory key + namespace pointer + persisted session hints.
       clearSessionKey()
@@ -202,6 +201,12 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
         (openElsewhere
           ? '🪟 Chaos Command is still open in another window or tab. Everything was erased, but please close that ' +
             'window now: it may still show old entries, and anything saved there could stay behind.\n\n'
+          : '') +
+        (stuckAlarms.length
+          ? '⏰ Your entries are gone, but this phone would not cancel ' +
+            (stuckAlarms.length === 1 ? 'one reminder' : `${stuckAlarms.length} reminders`) + ', so it may still pop up. ' +
+            'We\'ll try again next time anyone signs in here. To stop it now, turn off notifications for ' +
+            'Chaos Command in your phone\'s settings.\n\n'
           : '') +
         'The app will now return to the locked screen. Other PINs on this device are untouched.\n\n' +
         'Remember: if you synced this profile to another device, its copy is still there until you delete it there too.'
