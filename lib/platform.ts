@@ -20,7 +20,7 @@ import { useEffect, useState } from "react"
  * avoid hydration warnings.
  */
 export function isMobilePlatform(): boolean {
-  if (typeof window === "undefined") return false
+  if (typeof window === "undefined" || !window.navigator) return false
   const android = /android/i.test(window.navigator.userAgent)
   const ios = /iphone|ipad|ipod/i.test(window.navigator.userAgent)
   const narrow = window.innerWidth < 768
@@ -56,7 +56,7 @@ export function useIsMobilePlatform(): boolean {
  * Threshold: 768px. Anything narrower is treated as phone.
  */
 export function isPhoneOnly(): boolean {
-  if (typeof window === "undefined") return false
+  if (typeof window === "undefined" || !window.navigator) return false
   const mobileUA = /android|iphone|ipad|ipod/i.test(window.navigator.userAgent)
   const ipadLike = /ipad/i.test(window.navigator.userAgent)
   if (ipadLike) return false // iPad is tablet
