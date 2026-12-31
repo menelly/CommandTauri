@@ -355,6 +355,8 @@ interface ReportData {
   labHistory?: LabInput[]
   journalEntries?: any[]
   timelineEvents?: any[]
+  /** Lab reports an older version misread, waiting to be checked. Named, so nobody thinks they never existed. */
+  labReportsLeftOut?: string[]
   /** 🐙 What the person and their AI think a result or event means. Only when they switched it on. */
   includeSecondReads?: boolean
   includePatterns?: boolean
@@ -2815,6 +2817,11 @@ export function generateMedicalReport(data: ReportData): Blob {
         }
       }
     }
+  }
+
+  if (data.labReportsLeftOut?.length) {
+    if (!labResults.length) w.sectionHeader(isDoctor ? 'Laboratory Results' : 'Lab Results')
+    w.note(`Left out until checked against the original, because the saved numbers may have been read wrong: ${data.labReportsLeftOut.join('; ')}.`)
   }
 
   // === 🧪 EVERY RESULT, flagged or not (why: lib/services/lab-table.ts) ===

@@ -121,6 +121,7 @@ const mirrored = edit(LABS, c, { test_name: 'Hemoglobin', ai_read: { by: 'Anothe
 check('a second AI is added beside the first', mirrored.updated.results[0].aiReads.map((r: any) => r.by), ['Claude Opus 5.6', 'Another AI'])
 check('and the report is untouched', [mirrored.updated.results[0].value, mirrored.changed, mirrored.summary.includes('unchanged')], [13.3, ['aiReads'], true])
 check('fixing a number keeps the reads', edit(LABS, c, { test_name: 'Hemoglobin', value: 12.8 }).updated.results[0].aiReads.length, 1)
+check('a piece of the range was saved as the name', ((r: any) => [r.test_name, r.value, r.flag, r.aiReads])(edit(LABS, { ...c, results: [{ test_name: '4 -', value: 25, value_text: '25', unit: '', reference_low: null, reference_high: null, reference_text: '', flag: '' }] }, { test_name: '4 -', rename_to: 'ESR', value: 31, reference_text: '4 - 25', flag: 'High' }).updated.results[0]), ['ESR', 31, 'H', undefined])
 check('which test?', says(edit(LABS, c, { value: 3 }), 'test_name'))
 check('no such test: here is what there is', says(edit(LABS, c, { test_name: 'Zinc', value: 3 }), 'Hemoglobin, RBC'))
 check('an event', [edit(HISTORY, pastEvent, { status: 'ongoing' }).updated.status, edit(HISTORY, pastEvent, { status: 'ongoing' }).updated.aiEditHistory[0].previous], ['ongoing', { status: 'resolved' }])

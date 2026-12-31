@@ -5,7 +5,7 @@
  * lab-table.golden.test.ts: "normal" is where things hide.
  * 🔒 Every number here is made up.
  */
-import { looksMisread, describeEarlier, labKey, labRows, whereInRange, type LabInput } from './lab-table'
+import { againstOwn, reportsForHistory, flattenReports, looksMisread, unitKey, describeEarlier, labKey, labRows, whereInRange, type LabInput } from './lab-table'
 
 let failed = 0
 function check(name: string, got: unknown, want: unknown) {
@@ -49,12 +49,37 @@ check('and it says where it landed', rows[1].where, 'at the very bottom of the r
 
 check('an IV bag from an ER report is not a lab', labRows([lab('2026-11-01', '00) Sodium Chloride', 0.9, 4, null), lab('2026-11-01', '25-OH Vitamin D', 40, 30, 100)], '2026-10-01', '2026-12-31').map(r => r.name), ['25-OH Vitamin D'])
 
+console.log('\n👯 one test, two names')
+const pairs: [string, string][] = [['Carbon Dioxide', 'CO2'], ['CO2, Total', 'Bicarbonate'], ['WBC', 'White Blood Cell Count'], ['HGB', 'Hemoglobin'], ['BUN', 'Blood Urea Nitrogen'], ['Sed Rate', 'ESR'], ['Platelet Count', 'Platelets'], ['TIBC', 'Total Iron Binding Capacity'], ['Hemoglobin A1c', 'HbA1c'], ['ALT (SGPT)', 'ALT']]
+check('they know each other', pairs.filter(([a, b]) => labKey(a) !== labKey(b)), [])
+const strangers: [string, string][] = [['Hemoglobin', 'Hemoglobin A1c'], ['MCH', 'MCHC'], ['MCH', 'Hemoglobin'], ['Iron', 'TIBC'], ['Free T4', 'Total T4'], ['Creatinine', 'Creatine Kinase'], ['Platelets', 'Mean Platelet Volume'], ['Reticulocytes', 'RBC'], ['Nucleated RBC', 'RBC'], ['Calcium', 'Ionized Calcium']]
+check('and strangers stay strangers', strangers.filter(([a, b]) => labKey(a) === labKey(b)), [])
+check('salts: a milliequivalent is a millimole', [unitKey('mEq/L', 'Chloride') === unitKey('mmol/L', 'Chloride'), unitKey('mEq/L', 'CO2') === unitKey('mmol/L', 'Carbon Dioxide')], [true, true])
+check('but never for calcium', unitKey('mEq/L', 'Calcium') === unitKey('mmol/L', 'Calcium'), false)
+check('one unit, typed five ways', new Set(['K/uL', '10^3/uL', 'x10E3/uL', '10*3/µL', 'x10^9/L', 'Thousand/uL'].map(u => unitKey(u))).size, 1)
+check('a thousand times more is not the same', [unitKey('K/uL') === unitKey('cells/uL'), unitKey('K/uL') === unitKey('M/uL'), unitKey('mg/dL') === unitKey('mg/L'), unitKey('K/L') === unitKey('K/uL')], [false, false, false, false])
+
 console.log('\n🪤 saved before 1.1.2, and wrong')
 const res = (value: number, low: number, test_name = 'Examplium') => ({ test_name, value, reference_low: low })
 check('a page of range-bottoms is a misread', looksMisread({ results: [res(12, 12), res(4, 4), res(80, 80), res(9, 4)] }), true)
 check('one on the line is just a result', looksMisread({ results: [res(12, 12), res(5, 4), res(85, 80)] }), false)
 check('a test called "4 -"', looksMisread({ results: [res(27, 0, '4 -')] }), true)
+check('a bag of saline', [looksMisread({ results: [res(0.9, 0, 'Sodium Chloride 0.9%')] }), looksMisread({ results: [res(140, 135, 'Sodium'), res(104, 98, 'Chloride')] })], [true, false])
 check('names in any alphabet are names', looksMisread({ results: [res(27, 0, 'Глюкоза')] }), false)
+
+const one = (date: string, value: number, unit: string, lo: number | null = 80, hi: number | null = 100): LabInput => ({ date, test_name: 'MCV', value, value_text: String(value), unit, reference_low: lo, reference_high: hi })
+const mcv = [one('2020-01-01', 88, 'fL'), one('2021-01-01', 87, 'fL')]
+check('saved without a unit, but plainly the same scale: it counts', againstOwn(one('2026-01-01', 79, 'fL'), [...mcv, one('2024-01-01', 77, '')]).startsWith('Up from 77'), true)
+check('saved with nothing to go on: nobody says "lowest"', /owest|ighest/.test(againstOwn(one('2026-01-01', 79, 'fL'), [...mcv, one('2024-01-01', 77, '', null, null)])), false)
+check('and with none of those around, it still does', againstOwn(one('2026-01-01', 79, 'fL'), mcv).startsWith('Lowest of 3'), true)
+check('another unit is another scale', againstOwn(one('2026-01-01', 5, 'K/uL', 4, 10), [one('2025-01-01', 5000, '', 4000, 10000)]), '')
+const twice = (date: string) => ({ date, results: [res(13, 12, 'A'), res(7, 4, 'B'), res(90, 80, 'C')] })
+check('one report imported twice counts once, on its earlier day', reportsForHistory([twice('2026-05-03'), twice('2026-04-18')]).map(x => x.date), ['2026-04-18'])
+check('two real draws are two', reportsForHistory([twice('2026-05-03'), { date: '2026-04-18', results: [res(13, 12, 'A'), res(8, 4, 'B'), res(90, 80, 'C')] }]).length, 2)
+
+const bad = { date: '2026-05-05', results: [res(12, 12), res(4, 4), res(80, 80)] }, good = { date: '2026-03-03', results: [res(14, 12)] }
+check('and it is nobody\'s last time', againstOwn({ date: '2026-11-11', test_name: 'Examplium', value: 13 }, flattenReports([bad, good])).startsWith('Down from 14'), true)
+check('until the person says they checked it', flattenReports([{ ...bad, checkedAgainstOriginal: true }]).length, 3)
 
 console.log(failed ? `\n❌ ${failed} failed` : '\n✅ lab-table: all good')
 process.exit(failed ? 1 : 0)

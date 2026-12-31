@@ -32,7 +32,7 @@ import {
 import Link from "next/link";
 import SecondRead from '@/components/second-read'
 import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
-import { againstOwn, flattenReports, looksMisread } from '@/lib/services/lab-table'
+import { againstOwn, flattenReports, heldBack, labKey, reportsForHistory, sameScale } from '@/lib/services/lab-table'
 import type { AiRead } from '@/lib/services/mcp-records'
 import { confirmAsync } from "@/components/ui/confirm-host"
 
@@ -152,8 +152,9 @@ export default function LabResultsPage() {
     await saveData(report.date, CATEGORIES.USER, (report as any)._subcategory || `lab-results-${report.id}`, JSON.stringify(updated))
     await loadReports()
   }
+  const historyReports = reportsForHistory(reports)
   const everyResult = flattenReports(reports)
-  const needsALook = (report: LabReport) => !report.checkedAgainstOriginal && looksMisread(report)
+  const needsALook = (report: LabReport) => heldBack(report)
   const misread = reports.filter(needsALook)
   const sayItsRight = async (report: LabReport) => {
     try {
@@ -353,11 +354,13 @@ export default function LabResultsPage() {
   }
 
   // Get trend for a test across reports (latest 5 values)
-  const getTrend = (testName: string): { values: { date: string; value: number }[], direction: string } => {
+  const getTrend = (test: LabResult): { values: { date: string; value: number }[], direction: string } => {
     const values: { date: string; value: number }[] = []
-    for (const report of reports) {
+    const testName = test.test_name
+    for (const report of historyReports) {
       const result = report.results.find(r =>
-        r.test_name.toLowerCase() === testName.toLowerCase() && r.value !== null
+        labKey(r.test_name) === labKey(testName) && /%/.test(r.test_name) === /%/.test(testName)
+        && sameScale({ ...r, date: '' }, { ...test, date: '' }) && r.value !== null
       )
       if (result && result.value !== null) {
         values.push({ date: report.date, value: result.value })
@@ -628,7 +631,7 @@ export default function LabResultsPage() {
                         {needsALook(report) && (
                           <div className="mb-3 space-y-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-2)] p-3 text-sm text-[var(--text-main)]">
                             <p className="font-medium">⚠️ Please check this one against the original.</p>
-                            <p>It looks like an older version of Command read the normal range, or a piece of it, instead of your results. If the numbers are wrong, delete this report and import it again: that&apos;s fixed now.</p>
+                            <p>It looks like an older version of Command read the normal range, or a piece of it, instead of your results. If the numbers are wrong, delete this report and import it again: that&apos;s fixed now. Until you say it&apos;s right, it stays out of your trends, your comparisons and your printouts.</p>
                             <Button size="sm" variant="outline" className="h-auto whitespace-normal" onClick={() => sayItsRight(report)}>I checked, it&apos;s right</Button>
                           </div>
                         )}
@@ -653,7 +656,7 @@ export default function LabResultsPage() {
                                 .filter(({ result: r }) => !filterAbnormal || r.is_abnormal || worthALook(r))
                                 .map(({ result, idx }) => {
                                   const againstMine = againstOwn({ ...result, date: result.date || report.date, lab: report.labName }, everyResult)
-                                  const trend = getTrend(result.test_name)
+                                  const trend = getTrend(result)
                                   const isEditing = editingTest?.reportId === report.id && editingTest?.idx === idx
 
                                   if (isEditing) {

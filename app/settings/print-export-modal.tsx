@@ -27,6 +27,7 @@ import { generateMedicalReport } from "@/lib/pdf-report-generator"
 import { isDisabilityRow, isEmploymentRow, isMissedWorkRow } from "@/lib/services/report-facts"
 import { isLeftOut, savedAnalysisFits, tagsToOffer, withoutTaggedRows } from "@/lib/services/report-leave-outs"
 import { unpackTrackerEntries } from "@/lib/services/tracker-entries"
+import { flattenReports, heldBack } from '@/lib/services/lab-table'
 import { evidenceFromRows, loadEvidence, type EvidenceChoice } from "@/lib/services/report-evidence"
 import { medicationsForReport } from "@/lib/services/report-medications"
 import { loadDiabetesRange } from "@/modules/trackers/body/diabetes/diabetes-days"
@@ -405,9 +406,11 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
       const painScale = painScaleRec ? normalizePainScale(painScaleRec.content) : null
 
       // Get lab results
-      const labRecords = includeLabs
-        ? allUserData.filter((r: any) => r.subcategory?.startsWith('lab-results'))
-        : []
+      // ⚠️ a report an old version misread stays off paper until the person has checked it, and the printout says so
+      const everyLabReport = includeLabs ? allUserData.filter((r: any) => r.subcategory?.startsWith('lab-results')) : []
+      const reportOf = (r: any) => unpackTrackerEntries(r.content)[0]
+      const labRecords = everyLabReport.filter((r: any) => !heldBack(reportOf(r)))
+      const labReportsLeftOut = everyLabReport.filter((r: any) => heldBack(reportOf(r))).map((r: any) => `${reportOf(r)?.filename || 'Lab results'} (${reportOf(r)?.date || r.date})`)
 
       // Get timeline events
       const timelineRecords = includeTimeline
@@ -534,12 +537,12 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
           : [],
         // every lab on file, so a slide that started before these dates still shows its earlier draws
         labHistory: includeLabs
-          ? forThisReport(allUserDataFull)
+          ? flattenReports(forThisReport(allUserDataFull)
             .filter((r: any) => r.subcategory?.startsWith('lab-results'))
-            .flatMap((r: any) => unpackTrackerEntries(r.content).flatMap((c: any) =>
-              (Array.isArray(c.results) ? c.results : []).map((x: any) => ({ ...x, date: x.date || c.date || r.date, lab: c.labName }))))
+            .flatMap((r: any) => unpackTrackerEntries(r.content).map((c: any) => ({ ...c, date: c.date || r.date }))))
           : [],
         includeSecondReads,
+        labReportsLeftOut,
         labResults: labRecords.map(r => ({
           date: r.date,
           content: typeof r.content === 'string' ? JSON.parse(r.content) : r.content,

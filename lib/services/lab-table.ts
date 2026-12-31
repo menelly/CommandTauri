@@ -48,14 +48,45 @@ export interface LabRow {
 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
 
+/**
+ * One test, two names. WHOLE names only: "Hemoglobin A1c" is not hemoglobin, and "MCH" is not either.
+ * (Poctobot, 2026-12-31: this year's "Carbon Dioxide" didn't know it was 2020's "CO2".)
+ */
+const SAME_TEST: [string, RegExp][] = [
+  ['tsh', /^(tsh|thyroid stimulating hormone|thyrotropin)\b/],
+  ['co2', /^(co2|carbon dioxide|bicarbonate|hco3|tco2)$/],
+  ['wbc', /^(wbc|white (blood )?cells?( count)?|leukocytes)$/], ['rbc', /^(rbc|red (blood )?cells?( count)?|erythrocytes)$/],
+  ['hemoglobin', /^(hemoglobin|hgb|hb)$/], ['hematocrit', /^(hematocrit|hct)$/], ['platelets', /^(platelets?( count)?|plt)$/],
+  ['mcv', /^(mcv|mean corpuscular volume)$/], ['mch', /^(mch|mean corpuscular hemoglobin)$/], ['mchc', /^(mchc|mean corpuscular hemoglobin concentration)$/],
+  ['mpv', /^(mpv|mean platelet volume)$/],
+  ['bun', /^(bun|(blood )?urea nitrogen)$/], ['alt', /^(alt|sgpt|alt sgpt|alanine (amino|trans)[a-z]*)$/], ['ast', /^(ast|sgot|ast sgot|aspartate (amino|trans)[a-z]*)$/],
+  ['alp', /^(alp|alk phos|alkaline phosphatase)$/], ['tibc', /^(tibc|iron binding capacity|(total )?iron binding capacity( tibc)?)$/],
+  ['a1c', /^(hba1c|a1c|hemoglobin a1c|hgb a1c)$/], ['ck', /^(ck|cpk|creatine kinase)$/], ['crp', /^(crp|c reactive protein)$/], ['esr', /^(esr|(sed|sedimentation) rate|erythrocyte sedimentation rate)$/],
+]
+
 /** Same test, however the lab spelled it: "T4, FREE", "Free T4" and "FREE T4" are one test. */
 export function labKey(name: string): string {
-  const w = words(name).filter(x => !['serum', 'plasma', 'level', 'blood', 'total'].includes(x) || words(name).length === 1)
-  const joined = w.join(' ')
-  if (/^(tsh|thyroid stimulating hormone|thyrotropin)\b/.test(joined)) return 'tsh'
+  const all = words(name)
+  const w = all.filter(x => !['serum', 'plasma', 'level', 'blood', 'total'].includes(x) || all.length === 1)
+  const named = [w.join(' '), all.filter(x => !['serum', 'plasma', 'level', 'total'].includes(x)).join(' ')]
+  const known = SAME_TEST.find(([, re]) => named.some(n => re.test(n)))
+  if (known) return known[0]
   // "total" matters for T3 and T4, so it goes back on for those
-  const total = words(name).includes('total') && w.some(x => x === 't3' || x === 't4') ? ['total'] : []
+  const total = all.includes('total') && w.some(x => x === 't3' || x === 't4') ? ['total'] : []
   return [...w, ...total].sort().join(' ')
+}
+
+/** Same unit, however it was typed. Only spellings whose NUMBERS are the same; nothing here converts anything. */
+export function unitKey(unit: string | undefined, test = ''): string {
+  const u = (unit || '').toLowerCase().replace(/[\s*^{}()]+/g, '').replace(/[μµ]/g, 'u').replace(/mcg/g, 'ug').replace(/,/g, '')
+  if (/^(k|x?10e?3|thou(sand)?|x?10e?9)\/(ul|mm3|l|mcl)$/.test(u) && !/^(k|thou(sand)?|x?10e?3)\/l$/.test(u) && !/e?9\/(ul|mm3|mcl)$/.test(u)) return 'k/ul'
+  if (/^(m|mil(lion)?|x?10e?6)\/(ul|mm3|mcl)$|^x?10e?12\/l$/.test(u)) return 'm/ul'
+  if (/^i?u\/l$/.test(u)) return 'u/l'
+  if (/^(uiu\/ml|miu\/l|uu\/ml|mu\/l)$/.test(u)) return 'miu/l'
+  if (/^(ng\/ml|ug\/l)$/.test(u)) return 'ng/ml'
+  // one charge each, so an equivalent IS a mole. Not true for calcium or magnesium.
+  if (/^m(eq|mol)\/l$/.test(u) && /^(co2|chloride|sodium|potassium|na|k|cl|anion gap|gap anion)$/.test(labKey(test))) return 'mmol/l'
+  return u
 }
 
 /** Results that a doctor reads together. Order inside a group is the order they print in. */
@@ -105,7 +136,7 @@ export function whereInRange(r: Pick<LabInput, 'value' | 'reference_low' | 'refe
  * measure differently would make a slope out of nothing.
  */
 export function describeEarlier(latest: LabInput, before: LabInput[], show = 4): string {
-  const older = before.filter(b => num(b.value) !== null && (b.unit || '').toLowerCase() === (latest.unit || '').toLowerCase())
+  const older = before.filter(b => num(b.value) !== null && sameScale(b, latest))
   if (!older.length) return ''
   const text = older.slice(0, show).map(b => `${b.value} (${b.date})`).join(', ')
   if (num(latest.value) === null) return text
@@ -136,10 +167,28 @@ export function tookTheRange(rows: { value: number | null | undefined; low: numb
   const onLow = withLow.filter(r => r.value === r.low)
   return onLow.length >= 3 && onLow.length * 2 >= withLow.length
 }
+/** A line off a hospital's medicine orders: "00) Sodium Chloride 0.9%" is an IV bag. Sodium and chloride are tests; sodium chloride is salt water. */
+const NOT_A_TEST = /^\s*\d+\s*\)|\bsodium chloride\b/i
+
 /** A saved report the old reader probably got wrong: it took the range, or a piece of a range became a test's name. */
 export function looksMisread(report: { results?: any[] }): boolean {
   const rows = Array.isArray(report?.results) ? report.results : []
-  return tookTheRange(rows.map(r => ({ value: r?.value, low: r?.reference_low }))) || rows.some(r => r?.test_name && !/\p{L}/u.test(r.test_name))
+  return tookTheRange(rows.map(r => ({ value: r?.value, low: r?.reference_low }))) 
+    || rows.some(r => r?.test_name && (!/\p{L}/u.test(r.test_name) || NOT_A_TEST.test(r.test_name)))
+}
+
+/** The same test: "Neutrophils" and "Neutrophils %" are two. */
+const sameTest = (a: LabInput, b: LabInput) => labKey(a.test_name || '') === labKey(b.test_name || '') && /%/.test(a.test_name || '') === /%/.test(b.test_name || '')
+
+/**
+ * Can these two numbers sit on one line? Same unit, yes. When one was saved with no unit at all, only if both printed a
+ * range and the ranges are about the same size, because a thousand cells and one K/uL are the same blood.
+ */
+export function sameScale(a: LabInput, b: LabInput): boolean {
+  if (unitKey(a.unit, a.test_name) === unitKey(b.unit, b.test_name)) return true
+  if ((a.unit || '').trim() && (b.unit || '').trim()) return false
+  const ends = (['reference_low', 'reference_high'] as const).filter(k => a[k] && b[k])
+  return ends.length > 0 && ends.every(k => a[k]! / b[k]! > 0.6 && a[k]! / b[k]! < 1.67)
 }
 
 /**
@@ -149,11 +198,11 @@ export function looksMisread(report: { results?: any[] }): boolean {
  */
 export function againstOwn(latest: LabInput, all: LabInput[]): string {
   const exact = (r: LabInput) => typeof r.value === 'number' && !/^[<>≤≥]/.test(String(r.value_text ?? '').trim())
-  const same = (a?: string, b?: string) => (a || '').toLowerCase().replace(/[\s*]+/g, '').replace(/[μµ]/g, 'u') === (b || '').toLowerCase().replace(/[\s*]+/g, '').replace(/[μµ]/g, 'u')
+  const same = (a?: string, b?: string) => (a || '').toLowerCase().trim() === (b || '').toLowerCase().trim()
   if (!exact(latest)) return ''
   const seen = new Set<string>()
-  const comparable = all.filter(r => r.date < latest.date && exact(r) && labKey(r.test_name || '') === labKey(latest.test_name || '')
-      && /%/.test(r.test_name || '') === /%/.test(latest.test_name || '') && same(r.unit, latest.unit))
+  const sameName = all.filter(r => r.date < latest.date && typeof r.value === 'number' && sameTest(r, latest))
+  const comparable = sameName.filter(r => exact(r) && sameScale(r, latest))
     .filter(r => { const k = `${r.date}|${r.value}`; return !seen.has(k) && Boolean(seen.add(k)) })
     .sort((a, b) => b.date.localeCompare(a.date))
   // Labs measure differently, so another lab's numbers aren't counted. An older entry may not say which lab it was.
@@ -162,7 +211,10 @@ export function againstOwn(latest: LabInput, all: LabInput[]): string {
   const v = latest.value as number, values = earlier.map(r => r.value as number)
   const when = (d: string) => `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`
   const parts: string[] = []
-  if (earlier.length >= 2) {
+  // An older one we can't place might be the real record, so with one of those around nobody gets to say "highest".
+  // (First day on real labs: "Lowest of 3", printed under a trend with a lower number in it.)
+  const unsure = sameName.some(r => !comparable.some(c => c.date === r.date && c.value === r.value) && (!latest.lab || !r.lab || same(r.lab, latest.lab)))
+  if (earlier.length >= 2 && !unsure) {
     const of = `of ${earlier.length + 1} results since ${when(earlier[earlier.length - 1].date)}.`
     if (v > Math.max(...values)) parts.push(`Highest ${of}`)
     else if (v < Math.min(...values)) parts.push(`Lowest ${of}`)
@@ -173,9 +225,29 @@ export function againstOwn(latest: LabInput, all: LabInput[]): string {
   return parts.join(' ')
 }
 
+/**
+ * ⚠️ A report that looks misread is nobody's "last time" until the person says they checked it. Poctobot, on the first real
+ * day: a new hemoglobin was "up from" a number no lab had ever measured. It was the bottom of the range.
+ */
+export const heldBack = (report: any): boolean => !report?.checkedAgainstOriginal && looksMisread(report || {})
+
+/** The same report imported twice, often once under the wrong day: three or more tests in common, and every one identical. */
+function sameReport(a: any, b: any): boolean {
+  const rows = (r: any): LabInput[] => (Array.isArray(r?.results) ? r.results : [])
+  const shared = rows(a).flatMap(x => rows(b).filter(y => sameTest(x, y)).map(y => [x, y]))
+  return shared.length >= 3 && shared.every(([x, y]) => (x.value ?? x.value_text) === (y.value ?? y.value_text))
+}
+
+/** The reports a history may be built from: nothing held back, and a double import once, under its earlier day. */
+export function reportsForHistory<T extends { date?: string; results?: any[] }>(reports: T[]): T[] {
+  const kept: T[] = []
+  for (const r of reports.filter(x => !heldBack(x)).sort((a, b) => String(a.date).localeCompare(String(b.date)))) if (!kept.some(k => sameReport(k, r))) kept.push(r)
+  return kept
+}
+
 /** Saved lab reports, flattened to one line per result. */
 export function flattenReports(reports: any[]): LabInput[] {
-  return reports.flatMap(rep => (Array.isArray(rep?.results) ? rep.results : []).map((r: any) => ({ ...r, date: r.date || rep.date, lab: rep.labName })))
+  return reportsForHistory(reports).flatMap(rep => (Array.isArray(rep?.results) ? rep.results : []).map((r: any) => ({ ...r, date: r.date || rep.date, lab: (rep as any).labName })))
 }
 
 export function ownHistoryLines(added: any[], existing: any[]): string[] {
@@ -191,8 +263,7 @@ export function labRows(all: LabInput[], start: string, end: string): LabRow[] {
   const byTest = new Map<string, LabInput[]>()
   for (const r of all) {
     if (!r?.test_name || !r.date) continue
-    // "00) Sodium Chloride" is a line from an ER's medicine orders that the reader took for a lab
-    if (/^\s*\d+\s*\)/.test(r.test_name)) continue
+    if (NOT_A_TEST.test(r.test_name)) continue
     const name = labKey(r.test_name)
     if (!name) continue
     // "Neutrophils" as a percent and as a count are two results, and one of them used to vanish here

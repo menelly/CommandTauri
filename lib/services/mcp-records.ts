@@ -22,7 +22,7 @@
  * Pure: no "@/" imports, so the golden suite runs it directly.
  */
 
-import { labKey } from './lab-table'
+import { heldBack, labKey, unitKey } from './lab-table'
 import { checkLabValueSanity } from './lab-sanity-check'
 
 export const LABS = 'lab-results'
@@ -198,7 +198,7 @@ export const copyLabRow = (raw: Obj) => labRow(raw, 0, '')
 const asGiven = (r: Obj) => `${r.test_name} ${r.value_text}${r.unit ? ` ${r.unit}` : ''}`
 const sameName = (a: Obj, b: Obj) => (plain(a.test_name) === plain(b.test_name) || (labKey(a.test_name || '') !== '' && labKey(a.test_name || '') === labKey(b.test_name || '')))
   && /%/.test(a.test_name || '') === /%/.test(b.test_name || '') // "Neutrophils" and "Neutrophils %" are two tests
-const sameUnit = (a: Obj, b: Obj) => blank(a.unit) || blank(b.unit) || plain(a.unit) === plain(b.unit)
+const sameUnit = (a: Obj, b: Obj) => blank(a.unit) || blank(b.unit) || unitKey(a.unit, a.test_name) === unitKey(b.unit, b.test_name)
 const sameValue = (a: Obj, b: Obj) => (typeof a.value === 'number' && a.value === b.value && /^[<>≤≥]/.test(String(a.value_text)) === /^[<>≤≥]/.test(String(b.value_text)))
   || plain(a.value_text) === plain(b.value_text)
 
@@ -359,11 +359,11 @@ export function prepareRecordEdit(kind: RecordKind, saved: Obj, changes: unknown
   let about = name
 
   if (isLabs) {
-    const errors = strangers(changes, ['report_name', 'my_read', 'ai_read', 'test_name', 'value', 'unit', 'reference_low', 'reference_high', 'reference_text', 'flag'], 'A lab report')
-    if (!blank(changes.report_name) && typeof changes.report_name !== 'string') errors.push('"report_name" must be text.')
+    const errors = strangers(changes, ['report_name', 'my_read', 'ai_read', 'test_name', 'rename_to', 'value', 'unit', 'reference_low', 'reference_high', 'reference_text', 'flag'], 'A lab report')
+    for (const f of ['report_name', 'rename_to']) if (!blank(changes[f]) && typeof changes[f] !== 'string') errors.push(`"${f}" must be text.`)
     if (errors.length) return { ok: false, errors }
-    const rowChanges = without(changes, ['report_name', 'test_name', ...SHARED_EDITS])
-    if (Object.keys(rowChanges).length && blank(changes.test_name)) return { ok: false, errors: ['Say which test, with "test_name".'] }
+    const rowChanges = without(changes, ['report_name', 'test_name', 'rename_to', ...SHARED_EDITS])
+    if ((Object.keys(rowChanges).length || !blank(changes.rename_to)) && blank(changes.test_name)) return { ok: false, errors: ['Say which test, with "test_name".'] }
     if (!blank(changes.report_name) && changes.report_name.trim() !== saved.filename) { previous.filename = saved.filename; next.filename = changes.report_name.trim(); changed.push('report_name') }
 
     if (!blank(changes.test_name)) {
@@ -374,12 +374,13 @@ export function prepareRecordEdit(kind: RecordKind, saved: Obj, changes: unknown
       const old = results[hits[0]]
       about = `${old.test_name} in ${name}`
       let row: Obj = { ...old }
-      if (Object.keys(rowChanges).length) {
+      const rightName = blank(changes.rename_to) ? old.test_name : changes.rename_to.trim() // an old import could take a piece of the range for the name
+      if (Object.keys(rowChanges).length || rightName !== old.test_name) {
         const rangeMoved = ['reference_low', 'reference_high', 'reference_text'].some(k => k in rowChanges)
         // A corrected number or range makes the app's own arrow stale, so it's worked out again unless a flag came too.
         const appsOwnFlag = old.flag && old.flag === sideOf(String(old.value_text), old.value, old.reference_low, old.reference_high)
         const again = labRow({
-          test_name: old.test_name, value: blank(old.value_text) ? old.value : old.value_text, unit: old.unit,
+          test_name: rightName, value: blank(old.value_text) ? old.value : old.value_text, unit: old.unit,
           ...(rangeMoved ? {} : { reference_low: old.reference_low, reference_high: old.reference_high, reference_text: old.reference_text }),
           flag: old.printed_flag ?? (appsOwnFlag ? '' : old.flag), ...rowChanges,
         }, hits[0], now)
@@ -448,7 +449,7 @@ export function secondReads(labRecords: any[], events: any[]): { about: string; 
     ...readsOf(o).map(r => `${prefix}${r.by} (AI), ${String(r.at).slice(0, 10)}: ${r.means}`
       + (r.askAbout ? ` Worth asking: ${r.askAbout}` : '') + (r.tellApart ? ` What would tell them apart: ${r.tellApart}` : '')),
   ]
-  const labs = labRecords.map(rec => {
+  const labs = labRecords.filter(rec => !heldBack(rec?.content)).map(rec => {
     let c = rec?.content ?? {}
     if (typeof c === 'string') { try { c = JSON.parse(c) } catch { c = {} } }
     const rows: Obj[] = Array.isArray(c.results) ? c.results : []
