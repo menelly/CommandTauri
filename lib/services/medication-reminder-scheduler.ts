@@ -172,13 +172,29 @@ function takeOldSharedManifest(): string[] {
   } catch { return [] }
 }
 
-/** Cancel every medication reminder we previously armed (manifest-driven). Each
- *  key may be an OS alarm (mobile) OR an in-app ticker reminder (desktop), so we
- *  cancel BOTH — whichever doesn't exist is a harmless no-op. */
-export async function cancelAllMedicationReminders(): Promise<void> {
-  const prior = [...readManifest(), ...takeOldSharedManifest()]
-  await Promise.all(prior.flatMap(k => [cancelOsNotification(k), cancelReminder(k)]))
-  writeManifest([])
+/** Cancel these reminders, and hand back the ones the phone refused to cancel. Each key may be an OS
+ *  alarm (mobile) OR an in-app ticker reminder (desktop), so we cancel BOTH; whichever doesn't exist
+ *  is a harmless no-op. */
+export async function cancelReminderKeys(keys: string[]): Promise<string[]> {
+  const unique = [...new Set(keys)]
+  const cancelled = await Promise.all(unique.map(k => cancelOsNotification(k)))
+  await Promise.all(unique.map(k => cancelReminder(k)))
+  return unique.filter((_, i) => !cancelled[i])
+}
+
+/** Cancel every medication reminder we previously armed. Returns the ones the phone wouldn't cancel;
+ *  those stay on the list, so the next try still knows about them. */
+export async function cancelAllMedicationReminders(): Promise<string[]> {
+  const stuck = await cancelReminderKeys([...readManifest(), ...takeOldSharedManifest()])
+  writeManifest(stuck)
+  return stuck
+}
+
+/** After a profile is deleted: put alarms the phone wouldn't cancel on the shared list, which whoever
+ *  signs in next clears (takeOldSharedManifest). */
+export function leaveAlarmsForNextSignIn(keys: string[]): void {
+  if (!keys.length) return
+  try { localStorage.setItem(OLD_SHARED_MANIFEST_KEY, JSON.stringify(keys)) } catch { /* non-fatal */ }
 }
 
 /**
@@ -211,7 +227,7 @@ export async function syncMedicationReminders(medications: Medication[], force =
   if (!force && fingerprint === _lastMedFingerprint) return _lastMedArmed
 
   // Always clear the prior set first so edits/deletes/toggles never orphan alarms.
-  await cancelAllMedicationReminders()
+  const stuck = await cancelAllMedicationReminders()
 
   if (!medsCategoryOn()) {
     _lastMedFingerprint = fingerprint
@@ -282,7 +298,7 @@ export async function syncMedicationReminders(medications: Medication[], force =
     }
   }
 
-  writeManifest(armedKeys)
+  writeManifest([...new Set([...stuck, ...armedKeys])])
   _lastMedFingerprint = fingerprint
   _lastMedArmed = armed
   return armed

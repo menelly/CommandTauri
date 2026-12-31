@@ -215,12 +215,19 @@ export async function scheduleOsNotification(opts: {
   }
 }
 
-/** Cancel a previously scheduled OS notification by its string key. */
-export async function cancelOsNotification(key: string): Promise<void> {
+/**
+ * Cancel a previously scheduled OS notification by its string key.
+ * false = this is a phone and the phone refused, so that alarm may still go off (Nova's find: this used
+ * to be swallowed). true = cancelled, or this device never hands alarms to the system at all.
+ */
+export async function cancelOsNotification(key: string): Promise<boolean> {
   try {
     const mod = await import('@tauri-apps/plugin-notification')
     await mod.cancel([notificationIdFor(key)])
-  } catch { /* not in Tauri or nothing to cancel */ }
+    return true
+  } catch {
+    return !isMobilePlatform()
+  }
 }
 
 /**

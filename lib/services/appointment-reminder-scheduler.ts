@@ -16,7 +16,6 @@
 
 import {
   scheduleOsNotification,
-  cancelOsNotification,
   scheduleReminder,
   cancelReminder,
   processReminderQueue,
@@ -25,7 +24,7 @@ import { isMobilePlatform } from '@/lib/platform'
 import type { AppointmentPlan } from '@/lib/appointments/provider-records'
 import { getNamespaceId, isDemoSession } from '@/lib/database/session-crypto'
 import { getPref } from '@/lib/prefs'
-import { DISCREET_REMINDERS_KEY } from '@/lib/services/medication-reminder-scheduler'
+import { cancelReminderKeys, DISCREET_REMINDERS_KEY } from '@/lib/services/medication-reminder-scheduler'
 import {
   isAppointmentAlertsEnabled,
   legacyAppointmentReminderKey,
@@ -67,11 +66,12 @@ export function appointmentsCategoryOn(): boolean {
   )
 }
 
-/** Cancel every appointment reminder previously armed for the active profile. */
-export async function cancelAllAppointmentReminders(): Promise<void> {
-  const prior = readManifest()
-  await Promise.all(prior.flatMap(k => [cancelOsNotification(k), cancelReminder(k)]))
-  writeManifest([])
+/** Cancel every appointment reminder previously armed for the active profile. Returns the ones the
+ *  phone wouldn't cancel; those stay on the list, so the next try still knows about them. */
+export async function cancelAllAppointmentReminders(): Promise<string[]> {
+  const stuck = await cancelReminderKeys(readManifest())
+  writeManifest(stuck)
+  return stuck
 }
 
 let _lastApptFingerprint: string | null = null
@@ -117,7 +117,7 @@ export async function syncAppointmentReminders(
     /* non-fatal */
   }
 
-  await cancelAllAppointmentReminders()
+  const stuck = await cancelAllAppointmentReminders()
   // Cancel legacy pre-1.1.2 `appointment-<planId>` Dexie reminders for every plan
   // so upgraded users never receive double notifications.
   if (plans && plans.length > 0) {
@@ -163,7 +163,7 @@ export async function syncAppointmentReminders(
     }
   }
 
-  writeManifest(armedKeys)
+  writeManifest([...new Set([...stuck, ...armedKeys])])
   _lastApptFingerprint = fingerprint
   _lastApptArmed = armed
   return armed
