@@ -11,7 +11,7 @@ import { useRef, useState, useEffect } from 'react'
 import { getPref } from '@/lib/prefs'
 import { START_PAGE_KEY, resolveStartPage } from '@/lib/start-page'
 import { isDemoPin } from '@/lib/database/demo-profile'
-import { getNamespaceId } from '@/lib/database/session-crypto'
+import { clearSessionKey, getNamespaceId, profileSaltKey } from '@/lib/database/session-crypto'
 import { profileKeyId } from '@/lib/profile-key'
 import { useDatabase } from '@/lib/database/hooks/use-database'
 import { UserProvider, useUser } from '@/lib/contexts/user-context'
@@ -158,6 +158,20 @@ function AppContent({ children }: AppWrapperProps) {
     if (savedIntensity === 0 || getPref('chaos-animations') === 'false') {
       document.body.classList.add('no-animations')
     }
+  }, [])
+
+  // 🪟 If this profile gets deleted in ANOTHER window, lock this one too. Otherwise it would go on
+  // showing entries that no longer exist, and saving here would quietly bring the profile back.
+  // Browsers only send this message to the other windows, never to the one that made the change.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      const ns = getNamespaceId()
+      if (!ns || event.newValue !== null || event.key !== profileSaltKey(ns)) return
+      clearSessionKey()
+      window.location.reload()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   // 🆘 Load this profile's emergency settings (location + their own numbers) from the

@@ -42,6 +42,8 @@ import {
   encryptValue,
   decryptValue,
   isEncrypted,
+  clearSessionKey,
+  clearNamespacePointer,
 } from './session-crypto';
 
 // ============================================================================
@@ -378,38 +380,90 @@ export const closeDB = (): void => {
  * it's the honest replacement for the old disguised "overwrite with decoy data" approach: a user who
  * wants their OWN data gone gets it actually gone, while everyone else's stays put.
  *
- * Returns the deleted database name. Throws if no PIN is currently set (nothing scoped to delete).
- *
  * NOTE: IndexedDB is per-device. If THIS profile syncs phone↔desktop, the user must run this on BOTH
  * devices — the UI says so loudly. We can't reach the other device; there is no server in between.
+ *
+ * 🧹 HOW IT KEEPS ITS WORD (1.1.2, Nova's find): it used to ask the browser to remove the database, and
+ * if another window was holding that database open, it said "Done" anyway. Nothing had been erased. So now:
+ *   1. Empty every table and COUNT that it's really empty. Another open window can't stop this part.
+ *   2. Then remove the small per-profile things kept outside the database (daily tasks, routines,
+ *      schedule, survival count...). Those used to stay behind.
+ *   3. Then remove the empty database. If another window holds it, wait a moment for it to let go.
+ * If step 1 can't finish, this throws, and the screen says the delete did NOT happen.
+ *
+ * Returns the database name, and `openElsewhere: true` when the rows are gone but another window still
+ * holds the empty shell.
+ * Throws if no PIN is currently set (nothing scoped to delete).
  */
-export async function deleteCurrentProfile(): Promise<string> {
+export interface ProfileDeleteResult { dbName: string; openElsewhere: boolean }
+
+export async function deleteCurrentProfile(waitForOtherWindowsMs = 3000): Promise<ProfileDeleteResult> {
   if (typeof window === 'undefined') throw new Error('deleteCurrentProfile is client-only');
 
   const ns = getNamespaceId();
   if (!ns) throw new Error('No profile is currently logged in — nothing to delete.');
 
   const dbName = `ChaosCommand_${ns}`;
-  closeDB(); // release our handle so deletion isn't blocked
+  clearSessionKey(); // from here on, nothing in this window can save into the profile
+  closeDB();
 
-  await new Promise<void>((resolve, reject) => {
-    const req = indexedDB.deleteDatabase(dbName);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(new Error(`Failed to delete ${dbName}`));
-    req.onblocked = () => resolve(); // a lingering handle; the data table is already cleared on close
+  // "Delete my data" has to mean ALL of it: if the legacy migration ever parked old rows for this
+  // profile (see parkedLegacyNamespace), they go too. Empty BOTH before removing either.
+  const namespaces = [ns, parkedLegacyNamespace(ns)];
+  for (const each of namespaces) await emptyProfileDatabase(each);
+
+  // The rows are gone, so now forget the profile. Other windows showing it hear this and lock
+  // themselves (see components/app-wrapper.tsx), which also makes them let go of the database.
+  clearNamespacePointer();
+  forgetProfileKeys(ns);
+
+  let openElsewhere = false;
+  for (const each of namespaces) {
+    if (!(await removeDatabase(`ChaosCommand_${each}`, waitForOtherWindowsMs))) openElsewhere = true;
+  }
+  return { dbName, openElsewhere };
+}
+
+/** Empty every table of one profile database, and count to be sure. Throws if any row is still there. */
+async function emptyProfileDatabase(namespace: string): Promise<void> {
+  const name = `ChaosCommand_${namespace}`;
+  if (!(await Dexie.exists(name))) return; // opening it would create it
+  const target = new ChaosCommandCenterDB(namespace);
+  try {
+    await target.open();
+    // All tables or none: a half-erased profile would be the worst answer.
+    await target.transaction('rw', target.tables, async () => {
+      for (const table of target.tables) await table.clear();
+    });
+    for (const table of target.tables) {
+      if ((await table.count()) > 0) {
+        throw new Error('Something is still writing to this profile. Close any other Chaos Command windows and try again.');
+      }
+    }
+  } finally {
+    target.close();
+  }
+}
+
+/** Ask the browser to remove a database. true = gone, false = another window still holds it. */
+function removeDatabase(name: string, waitMs: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => reject(new Error('Your entries were erased, but the empty database could not be removed. Restart the app and try again.'));
+    // Not a failure and not a success: the request stays in line until the other window lets go.
+    req.onblocked = () => { setTimeout(() => resolve(false), waitMs); };
   });
+}
 
-  // "Delete my data" has to mean ALL of it: if the legacy migration ever parked old
-  // rows for this profile (see parkedLegacyNamespace), they go too. Deleting a
-  // database that doesn't exist is a harmless no-op.
-  await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase(`ChaosCommand_${parkedLegacyNamespace(ns)}`);
-    req.onsuccess = () => resolve();
-    req.onerror = () => resolve();
-    req.onblocked = () => resolve();
-  });
-
-  return dbName;
+/** Remove everything this profile keeps in localStorage. Its hashed id is in every one of those names. */
+function forgetProfileKeys(ns: string): void {
+  const mine: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.includes(ns)) mine.push(key);
+  }
+  mine.forEach(key => localStorage.removeItem(key));
 }
 
 // Resolves to the current session's profile DB (by hashed namespace) on every access.

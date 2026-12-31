@@ -19,6 +19,8 @@ import { encryptBackup, decryptBackup, downloadBackup, ENCRYPTED_BACKUP_FORMAT }
 import { openImportFile } from "@/lib/export-file"
 import { getNamespaceId, namespaceForPin, clearSessionKey, clearNamespacePointer } from "@/lib/database/session-crypto"
 import { deleteCurrentProfile } from "@/lib/database/dexie-db"
+import { cancelAllMedicationReminders } from "@/lib/services/medication-reminder-scheduler"
+import { cancelAllAppointmentReminders } from "@/lib/services/appointment-reminder-scheduler"
 import { recordBackup } from "@/lib/backup-reminder"
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -180,7 +182,11 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
     })
     if (!ok) { setDeleteArmed(false); setDeleteConfirmPin(''); return }
     try {
-      const dbName = await deleteCurrentProfile()
+      // ⏰ Alarms first, while we still know whose they are: the phone holds them outside the app, so
+      // without this it would keep announcing the medicines of a profile that no longer exists.
+      await cancelAllMedicationReminders()
+      await cancelAllAppointmentReminders()
+      const { openElsewhere } = await deleteCurrentProfile()
       // Drop the session so the app reopens at the locked screen, not this profile:
       // wipe the in-memory key + namespace pointer + persisted session hints.
       clearSessionKey()
@@ -193,6 +199,10 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       } catch { /* ignore */ }
       alert(
         '🗑️ Done. This profile\'s data has been permanently deleted from this device.\n\n' +
+        (openElsewhere
+          ? '🪟 Chaos Command is still open in another window or tab. Everything was erased, but please close that ' +
+            'window now: it may still show old entries, and anything saved there could stay behind.\n\n'
+          : '') +
         'The app will now return to the locked screen. Other PINs on this device are untouched.\n\n' +
         'Remember: if you synced this profile to another device, its copy is still there until you delete it there too.'
       )
@@ -201,9 +211,13 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       window.location.reload()
     } catch (error) {
       console.error('Delete-profile failed:', error)
-      alert(`❌ Delete failed: ${error instanceof Error ? error.message : 'Unknown error'}`)
-      setDeleteArmed(false)
-      setDeleteConfirmPin('')
+      alert(
+        `❌ This profile was NOT fully deleted: ${error instanceof Error ? error.message : 'Unknown error'}\n\n` +
+        'The app will go back to the locked screen, so you can unlock it and try again.'
+      )
+      // The profile is locked and its reminders are off by now. Starting fresh puts both right at sign-in.
+      router.push('/')
+      window.location.reload()
     }
   }
 

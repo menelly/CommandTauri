@@ -45,7 +45,8 @@ const ENC_PREFIX = 'enc:v1:'
 
 /** localStorage keys. Note: NO raw PIN is ever stored — only the namespace hash + a (non-secret) salt. */
 const NS_KEY = 'cc.ns' // current profile namespace hash (safe to persist; it's a hash)
-const saltKeyFor = (ns: string) => `cc.salt.${ns}`
+/** Exists for as long as the profile does: only deleting the profile removes it. */
+export const profileSaltKey = (ns: string) => `cc.salt.${ns}`
 
 // --- in-memory session state (never persisted) -----------------------------
 let _key: CryptoKey | null = null
@@ -93,11 +94,11 @@ export async function namespaceForPin(pin: string): Promise<string> {
 /** Per-profile PBKDF2 salt. Random, persisted (salts are not secret), stable across logins. */
 function getOrCreateSalt(ns: string): Uint8Array {
   try {
-    const stored = localStorage.getItem(saltKeyFor(ns))
+    const stored = localStorage.getItem(profileSaltKey(ns))
     if (stored) return base64ToBytes(stored)
   } catch { /* SSR / private mode */ }
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES))
-  try { localStorage.setItem(saltKeyFor(ns), bytesToBase64(salt)) } catch { /* best effort */ }
+  try { localStorage.setItem(profileSaltKey(ns), bytesToBase64(salt)) } catch { /* best effort */ }
   return salt
 }
 
