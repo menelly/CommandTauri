@@ -75,6 +75,10 @@ check('and with none of those around, it still does', againstOwn(one('2026-01-01
 check('another unit is another scale', againstOwn(one('2026-01-01', 5, 'K/uL', 4, 10), [one('2025-01-01', 5000, '', 4000, 10000)]), '')
 const twice = (date: string) => ({ date, results: [res(13, 12, 'A'), res(7, 4, 'B'), res(90, 80, 'C')] })
 check('one report imported twice counts once, on its earlier day', reportsForHistory([twice('2026-05-03'), twice('2026-04-18')]).map(x => x.date), ['2026-04-18'])
+const small = (date: string, id: string, v = 24) => ({ id, date, results: [res(v, 20, 'A')] })
+check('the same id on two days is one report, however small, on its earlier day', reportsForHistory([small('2026-05-03', 'x'), small('2026-04-18', 'x')]).map(x => x.date), ['2026-04-18'])
+check('two small strangers that happen to match are two', reportsForHistory([small('2026-05-03', 'x'), small('2026-04-18', 'y')]).length, 2)
+check('the same id with a different number is two', reportsForHistory([small('2026-05-03', 'x', 25), small('2026-04-18', 'x')]).length, 2)
 check('two real draws are two', reportsForHistory([twice('2026-05-03'), { date: '2026-04-18', results: [res(13, 12, 'A'), res(8, 4, 'B'), res(90, 80, 'C')] }]).length, 2)
 
 const bad = { date: '2026-05-05', results: [res(12, 12), res(4, 4), res(80, 80)] }, good = { date: '2026-03-03', results: [res(14, 12)] }

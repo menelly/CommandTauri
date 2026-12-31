@@ -57,6 +57,7 @@ import {
   prepareGeneticVariantsWrite,
 } from '@/lib/services/mcp-genetics'
 import { ownHistoryLines } from '@/lib/services/lab-table'
+import type { McpWriteNotice } from '@/lib/services/ai-notice-run'
 import { isRecordKind, prepareRecordEdit, prepareRecords, storedUnder, LABS, IMAGING } from '@/lib/services/mcp-records'
 import { MY_VARIANTS_SUBCATEGORY, FAMILY_VARIANTS_SUBCATEGORY, type GeneticVariantEntry } from '@/lib/genetics/variant-types'
 
@@ -64,20 +65,6 @@ export interface McpRequest {
   id: number
   tool: string
   args: Record<string, any>
-}
-
-/** What the caller needs to tell the user something happened. */
-export interface McpWriteNotice {
-  date: string
-  subcategory: string
-  /** 'added' (chaos_add_entry) or 'edited' (chaos_update_entry). Missing = added, for older callers. */
-  action?: 'added' | 'edited'
-  /** For an edit: which fields changed, so the notice can say. */
-  fields?: string[]
-  /** Optional plain-English summary for the toast (e.g. "Examplol: dose 10 mg → 15 mg"). */
-  summary?: string
-  /** Optional one-click undo handler for the toast. */
-  undo?: () => Promise<void>
 }
 
 /** The per-profile switch. Lives in prefs, which are namespaced per PIN profile. */
@@ -843,8 +830,10 @@ export async function answerMcpRequest(
       if (category === 'user' && isRecordKind(category, subcategory)) {
         return serialized(async () => {
           const page = storedUnder(subcategory)
-          const row = (await database.daily_data.where('category').equals('user').toArray())
-            .find(r => r.subcategory.startsWith(`${page}-`) && !isTombstoned(r) && Boolean(id) && parseRowEntryContent(r.content)?.id === id)
+          // One id can sit on two days (an old copy left behind), so the day asked for wins.
+          const sameId = (await database.daily_data.where('category').equals('user').toArray())
+            .filter(r => r.subcategory.startsWith(`${page}-`) && !isTombstoned(r) && Boolean(id) && parseRowEntryContent(r.content)?.id === id)
+          const row = sameId.find(r => r.date === date) ?? sameId[0]
           const saved = row ? parseRowEntryContent(row.content) : null
           if (!row || row.id == null || !saved) {
             throw new Error(`Nothing in "${page}" has the id "${id}". Read it with chaos_read_entries (category "user", subcategory "${page}") and copy the id exactly.`)

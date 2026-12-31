@@ -34,9 +34,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getDB } from '@/lib/database/dexie-db'
 import { importData } from '@/lib/database/migration-helper'
-import { useToast } from '@/hooks/use-toast'
+import { useToast, toastIsUp } from '@/hooks/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { answerMcpRequest, type McpRequest } from '@/lib/mcp-bridge'
+import { startNoticeRuns, type NoticeView } from '@/lib/services/ai-notice-run'
 
 interface AppWrapperProps {
   children: React.ReactNode
@@ -309,39 +310,40 @@ function AppContent({ children }: AppWrapperProps) {
     let unlisten: (() => void) | undefined
     let cancelled = false
 
+    // 🔔 A run of changes is one notice that holds still, never a parade of pop-ups (ai-notice-run.ts).
+    const asToast = ({ title, description, duration, undos }: NoticeView) => ({
+      title,
+      description,
+      duration,
+      action: undos.length ? (
+        <div className="flex shrink-0 flex-col gap-2">
+        {undos.map(undo => <ToastAction
+          key={undo.label.startsWith('Undo last') ? 'last' : 'all'}
+          altText={undo.label}
+          onClick={() => {
+            void undo.run().then(
+              said => { toast({ title: '↩️ Undone', description: said }) },
+              (err: unknown) => { toast({ title: 'Not everything was undone', description: err instanceof Error ? err.message : String(err), variant: 'destructive' }) },
+            )
+          }}
+        >
+          {undo.label}
+        </ToastAction>)}
+        </div>
+      ) : undefined,
+    })
+    const notices = startNoticeRuns({
+      show: view => {
+        const shown = toast(asToast(view))
+        return { update: next => shown.update({ id: shown.id, ...asToast(next) }), isUp: () => toastIsUp(shown.id) }
+      },
+      later: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) },
+    })
+
     listen<McpRequest>('chaos:mcp-request', async (event) => {
       const req = event.payload
       try {
-        const result = await answerMcpRequest(req, ({ date, subcategory, action, fields, summary, undo }) => {
-          const undoAction = undo ? (
-            <ToastAction
-              altText="Undo AI change"
-              onClick={() => {
-                void undo().then(() => {
-                  toast({ title: '↩️ Undone', description: 'Reverted the AI change.' })
-                }, (err: unknown) => {
-                  toast({ title: 'Not undone', description: err instanceof Error ? err.message : String(err), variant: 'destructive' })
-                })
-              }}
-            >
-              Undo
-            </ToastAction>
-          ) : undefined
-          // ✏️ An edit gets the same visible notice as an add, and says which fields changed.
-          toast(action === 'edited'
-            ? {
-                title: '🤖 Your AI edited an entry',
-                description: summary || `${subcategory} · ${date}: changed ${(fields || []).join(', ') || 'a field'} (via AI Access). It's marked as AI-edited, and the old values are kept on the entry.`,
-                duration: 10000,
-                action: undoAction,
-              }
-            : {
-                title: '🤖 Your AI added an entry',
-                description: summary || `${subcategory} · ${date} (via AI Access). It's marked as AI-added.`,
-                duration: undo ? 10000 : 6000,
-                action: undoAction,
-              })
-        })
+        const result = await answerMcpRequest(req, notices.tell)
         await invoke('mcp_respond', { id: req.id, ok: true, result })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -353,6 +355,7 @@ function AppContent({ children }: AppWrapperProps) {
 
     return () => {
       cancelled = true
+      notices.stop()
       if (unlisten) unlisten()
     }
   }, [isLoggedIn, userPin, isInitialized, toast])

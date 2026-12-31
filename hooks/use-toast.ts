@@ -163,6 +163,9 @@ function dispatch(action: Action) {
   })
 }
 
+/** Is this one still on the screen? (Not closed, and not pushed off by a newer one.) */
+export const toastIsUp = (id: string) => memoryState.toasts.some(t => t.id === id && t.open !== false)
+
 type Toast = Omit<ToasterToast, "id">
 
 function toast({ ...props }: Toast) {

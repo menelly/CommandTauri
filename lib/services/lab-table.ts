@@ -231,11 +231,15 @@ export function againstOwn(latest: LabInput, all: LabInput[]): string {
  */
 export const heldBack = (report: any): boolean => !report?.checkedAgainstOriginal && looksMisread(report || {})
 
-/** The same report imported twice, often once under the wrong day: three or more tests in common, and every one identical. */
+/**
+ * The same report saved twice, often once under the wrong day: every test they share is identical, and there are at least
+ * three of them. Two matching numbers from strangers can be luck. When both copies carry the same id they aren't strangers,
+ * so one is enough. (Poctobot found that pair: a two-test report, on its real day and again two weeks later.)
+ */
 function sameReport(a: any, b: any): boolean {
   const rows = (r: any): LabInput[] => (Array.isArray(r?.results) ? r.results : [])
   const shared = rows(a).flatMap(x => rows(b).filter(y => sameTest(x, y)).map(y => [x, y]))
-  return shared.length >= 3 && shared.every(([x, y]) => (x.value ?? x.value_text) === (y.value ?? y.value_text))
+  return shared.length >= (a?.id && a.id === b?.id ? 1 : 3) && shared.every(([x, y]) => (x.value ?? x.value_text) === (y.value ?? y.value_text))
 }
 
 /** The reports a history may be built from: nothing held back, and a double import once, under its earlier day. */

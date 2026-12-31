@@ -253,6 +253,9 @@ export default function LabResultsPage() {
     }
   }
 
+  // The same report can sit on two days under ONE id (see saveReportDate), so a card is its day and its id together.
+  const cardOf = (r: LabReport) => `${r.date}|${r.id}`
+
   // Start editing a test result
   const startEdit = (reportId: string, idx: number, result: LabResult) => {
     setEditingTest({ reportId, idx })
@@ -320,10 +323,17 @@ export default function LabResultsPage() {
       return
     }
     const subcategory = (report as any)._subcategory || `lab-results-${report.id}`
-    const updatedReport = { ...report, date: newDate }
+    // An older version could leave a copy of a report behind on its first day. Moving onto that day would write over it.
+    if (reports.some(r => r.date === newDate && ((r as any)._subcategory || `lab-results-${r.id}`) === subcategory)) {
+      alert(`There's already a copy of this report on ${newDate}, so nothing was moved. If they match, delete the one with the wrong date.`)
+      return
+    }
+    // A test that only repeated the report's day moves with it. One with a day of its own keeps it.
+    const updatedReport = { ...report, date: newDate, results: report.results.map(r => (r.date === report.date ? { ...r, date: undefined } : r)) }
     try {
-      await deleteData(report.date, CATEGORIES.USER, subcategory)
+      // The new one first: if saving fails, the report is still where it was.
       await saveData(newDate, CATEGORIES.USER, subcategory, JSON.stringify(updatedReport))
+      await deleteData(report.date, CATEGORIES.USER, subcategory)
       setEditingReportDate(null)
       setReportDateDraft('')
       await loadReports()
@@ -364,7 +374,7 @@ export default function LabResultsPage() {
         && sameScale({ ...r, date: '' }, { ...test, date: '' }) && r.value !== null
       )
       if (result && result.value !== null) {
-        values.push({ date: report.date, value: result.value })
+        values.push({ date: result.date || report.date, value: result.value })
       }
     }
     values.sort((a, b) => a.date.localeCompare(b.date))
@@ -441,7 +451,7 @@ export default function LabResultsPage() {
             <CardContent className="pt-6 space-y-1 text-sm text-[var(--text-main)]">
               <p className="font-medium">⚠️ {misread.length === 1 ? 'One saved report needs' : `${misread.length} saved reports need`} a look.</p>
               <p>An older version of Command misread some lab PDFs and saved the normal range as if it were your result. Please compare {misread.length === 1 ? 'this one' : 'these'} with the original:</p>
-              <ul className="list-disc pl-5 break-words">{misread.map(r => <li key={r.id}>{r.filename}, {r.date}</li>)}</ul>
+              <ul className="list-disc pl-5 break-words">{misread.map(r => <li key={cardOf(r)}>{r.filename}, {r.date}</li>)}</ul>
             </CardContent>
           </Card>
         )}
@@ -487,11 +497,11 @@ export default function LabResultsPage() {
         ) : (
           <div className="space-y-3">
             {filteredReports.map(report => {
-              const isExpanded = expandedReport === report.id
+              const isExpanded = expandedReport === cardOf(report)
               const abnormalCount = report.results.filter(r => r.is_abnormal).length
 
               return (
-                <Card key={report.id} className="border-[var(--border-soft)] bg-[var(--bg-card)]">
+                <Card key={cardOf(report)} className="border-[var(--border-soft)] bg-[var(--bg-card)]">
                   <CardContent className="py-4">
                     <div
                       className="relative flex items-center justify-between cursor-pointer"
@@ -500,13 +510,13 @@ export default function LabResultsPage() {
                         <FileText className="h-5 w-5 text-[var(--text-muted)]" />
                         <div>
                           <h3 className="font-semibold text-[var(--text-main)]">
-                            <CardTitleButton aria-expanded={isExpanded} onClick={() => setExpandedReport(isExpanded ? null : report.id)}>
+                            <CardTitleButton aria-expanded={isExpanded} onClick={() => setExpandedReport(isExpanded ? null : cardOf(report))}>
                               {report.filename}
                             </CardTitleButton>
                           </h3>
                           <div className="flex items-center gap-2 text-sm text-[var(--text-muted)] flex-wrap">
                             <Calendar className="h-3 w-3" />
-                            {editingReportDate === report.id ? (
+                            {editingReportDate === cardOf(report) ? (
                               <span
                                 className="flex items-center gap-1"
                                 onClick={(e) => e.stopPropagation()}
@@ -546,7 +556,7 @@ export default function LabResultsPage() {
                                   variant="ghost"
                                   size="sm"
                                   className="h-6 w-6 p-0 text-[var(--text-muted)] hover:text-[var(--text-main)]"
-                                  onClick={(e) => { e.stopPropagation(); setEditingReportDate(report.id); setReportDateDraft(report.date) }}
+                                  onClick={(e) => { e.stopPropagation(); setEditingReportDate(cardOf(report)); setReportDateDraft(report.date) }}
                                   title="Edit report date"
                                 >
                                   <Edit3 className="h-3 w-3" />
@@ -658,7 +668,7 @@ export default function LabResultsPage() {
                                 .map(({ result, idx }) => {
                                   const againstMine = againstOwn({ ...result, date: result.date || report.date, lab: report.labName }, everyResult)
                                   const trend = getTrend(result)
-                                  const isEditing = editingTest?.reportId === report.id && editingTest?.idx === idx
+                                  const isEditing = editingTest?.reportId === cardOf(report) && editingTest?.idx === idx
 
                                   if (isEditing) {
                                     return (
@@ -793,7 +803,7 @@ export default function LabResultsPage() {
                                       <td className="py-2">
                                         <div className="flex gap-1">
                                           <Button aria-label={`Edit ${result.test_name}`} variant="ghost" size="sm" className="h-6 w-6 p-0 min-h-[44px] min-w-[44px] text-primary"
-                                            onClick={() => startEdit(report.id, idx, result)} title="Edit">
+                                            onClick={() => startEdit(cardOf(report), idx, result)} title="Edit">
                                             <Edit3 className="h-3 w-3" />
                                           </Button>
                                           <Button aria-label={`Delete ${result.test_name}`} variant="ghost" size="sm" className="h-6 w-6 p-0 min-h-[44px] min-w-[44px] text-destructive"
