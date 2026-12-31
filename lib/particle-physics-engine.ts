@@ -28,6 +28,7 @@
  */
 
 import { getPref } from '@/lib/prefs';
+import { celebrationMayMove } from '@/lib/celebration-motion'
 
 export interface Particle {
   x: number;
@@ -176,7 +177,7 @@ export class EpicParticleEngine {
   // 🚀 EPIC CONFETTI REPLACEMENT!
   celebrate(config: Partial<ParticleSystemConfig> = {}) {
     // 🔧 SSR SAFETY: Only run in browser
-    if (typeof window === 'undefined' || !this.canvas) return;
+    if (typeof window === 'undefined' || !this.canvas || !celebrationMayMove()) return;
 
     const currentTheme = document.body.className.match(/theme-[\w-]+/)?.[0] || 'theme-lavender';
     const themeConfig = this.getThemeConfig(currentTheme);

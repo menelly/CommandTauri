@@ -8,6 +8,7 @@
  *
  * Respects:
  *   - chaos-confetti-level (Off / Subtle / Party / CHAOS) for size/skip
+ *   - every "hold still" switch, and Nova's still room (lib/celebration-motion.ts)
  *   - chaos-celebration-emoji  (single-emoji pick, weighted ~60% in pool)
  *
  * Floating emojis are injected directly into document.body as positioned
@@ -16,13 +17,14 @@
 
 import confetti from 'canvas-confetti'
 import { getPref, setPref, removePref } from '@/lib/prefs'
+import { celebrationMayMove } from '@/lib/celebration-motion'
 
 const EMOJI_KEY = 'chaos-celebration-emoji'
 const NEUTRAL_POOL = ['✨', '⭐', '💜', '🌟', '🎉']
 const DOMINANT_WEIGHT = 0.6
 
 export const AVAILABLE_EMOJIS = [
-  '🐧', '🐙', '🌸', '💜', '🌟', '🦭', '🐝', '🦋', '🐱', '⭐',
+  '🐧', '🐙', '🌸', '💜', '🌟', '🦭', '🐝', '🦋', '🐱', '⭐', '🦄',
 ] as const
 
 export type ChosenEmoji = typeof AVAILABLE_EMOJIS[number]
@@ -51,8 +53,8 @@ interface SparkleOptions {
 
 export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
   if (typeof window === 'undefined') return
+  if (!celebrationMayMove()) return
   const level = getPref('chaos-confetti-level') || 'medium'
-  if (level === 'none') return
   const scale = level === 'low' ? 0.3 : level === 'medium' ? 0.6 : 1.0
 
   // Triple-burst confetti — center, left, right (matches Command Zone vibe).
