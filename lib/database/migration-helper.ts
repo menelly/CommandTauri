@@ -30,6 +30,7 @@
 
 import { isMobilePlatform } from '../platform'
 import { importPackedPhotos, isRealPhoto, packPhoto, type PackedPhoto } from './photo-bytes'
+import { packPatternHistory, restorePatternHistory } from './pattern-history-backup'
 import { db, getDB, type ChaosCommandCenterDB, DailyDataRecord, CATEGORIES, getCurrentTimestamp } from './dexie-db';
 import { getNamespaceId } from './session-crypto';
 import { rekeyImportedKey } from '../profile-key';
@@ -159,20 +160,29 @@ function collectSyncableLocalStorage(profileId: string): Record<string, string> 
  */
 export const maxBackupPhotoBytes = (): number => (isMobilePlatform() ? 50 : 150) * 1024 * 1024
 
-/** One plain sentence for the "backup saved" message, or '' when every picture fit. */
-export function photosLeftOutNote(exportJson: string): string {
+/** Plain words for the "backup saved" message about anything that didn't fit, or '' when it all did. */
+export function leftOutNote(exportJson: string): string {
   // Read from the parsed file, not a text search: a journal entry could contain anything.
-  const n = Number(JSON.parse(exportJson)?.photos_left_out) || 0
-  if (!n) return ''
-  return `\n\n⚠️ ${n} photo${n === 1 ? '' : 's'} didn't fit in this file. Everything you typed is in it, ` +
-    `but keep those photos on this device, or sync them to a paired one.`
+  const file = JSON.parse(exportJson)
+  const photos = Number(file?.photos_left_out) || 0
+  const runs = Number(file?.pattern_runs_left_out) || 0
+  let note = ''
+  if (photos) {
+    note += `\n\n⚠️ ${photos} photo${photos === 1 ? '' : 's'} didn't fit in this file. Everything you typed is in it, ` +
+      `but keep those photos on this device, or sync them to a paired one.`
+  }
+  if (runs) {
+    note += `\n\n⚠️ Your ${runs === 1 ? 'oldest pattern analysis' : `${runs} oldest pattern analyses`} didn't fit in this file. ` +
+      `Everything you typed and the newer analyses are in it.`
+  }
+  return note
 }
 
 /**
  * Everything in this profile, as text.
  *
- * `photos: true` (the default, for backups) packs the pictures too.
- * `photos: false` (for device sync) sends none: a dozen phone photos would push
+ * `photos: true` (the default, for backups) packs the pictures and the pattern history too.
+ * `photos: false` (for device sync) sends neither: a dozen phone photos would push
  * the words past sync's size limit, so pictures travel separately (photo-sync.ts).
  *
  * If the pictures are too big for one file, the words still get saved and
@@ -190,6 +200,7 @@ export async function exportAllData(
     const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings');
     const allTags = await db.user_tags.toArray();
     const { photos: withPhotos = true, maxPhotoBytes = maxBackupPhotoBytes() } = opts;
+    const history = withPhotos ? await packPatternHistory(db) : null;
     const allImages: PackedPhoto[] = [];
     let photosLeftOut = 0;
     if (withPhotos) {
@@ -214,6 +225,8 @@ export async function exportAllData(
       user_tags: allTags,
       image_blobs: allImages,
       ...(photosLeftOut ? { photos_left_out: photosLeftOut } : {}),
+      ...(history ? { pattern_snapshots: history.runs } : {}),
+      ...(history?.leftOut ? { pattern_runs_left_out: history.leftOut } : {}),
       local_storage: collectSyncableLocalStorage(effectiveProfileId),
     };
 
@@ -243,6 +256,7 @@ function asObject(content: unknown): any {
  * - user_tags: identity = tag_name. Newer created_at wins.
  * - image_blobs: identity = blob_key. A real picture already here is
  *   kept; an empty box is replaced (see photo-bytes.ts).
+ * - pattern_snapshots: identity = run_at. Added if missing, never changed.
  *
  * Incoming device-local IDs get stripped so Dexie assigns fresh ones.
  *
@@ -339,6 +353,10 @@ export async function importData(jsonData: string, db: ChaosCommandCenterDB = ge
       const got = await importPackedPhotos(payload.image_blobs, db);
       blobsInserted += got.added + got.healed;
       blobsSkipped += got.skipped;
+    }
+
+    if (Array.isArray(payload.pattern_snapshots)) {
+      await restorePatternHistory(payload.pattern_snapshots, db);
     }
 
     // localStorage user-data section (v1.1+). Each key has a defined

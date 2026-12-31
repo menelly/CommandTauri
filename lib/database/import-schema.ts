@@ -101,6 +101,15 @@ const ImageBlobSchema = z
   })
   .passthrough();
 
+// One saved "analyze my patterns" run. Its time is its identity; the results ride along as text.
+const PatternSnapshotSchema = z
+  .object({
+    id: z.number().optional(),
+    run_at: z.string(),
+    snapshot_json: z.string(),
+  })
+  .passthrough();
+
 export const ImportPayloadSchema = z
   .object({
     version: z.string().optional(),
@@ -108,6 +117,7 @@ export const ImportPayloadSchema = z
     daily_data: z.array(DailyDataRecordSchema).optional(),
     user_tags: z.array(UserTagSchema).optional(),
     image_blobs: z.array(ImageBlobSchema).optional(),
+    pattern_snapshots: z.array(PatternSnapshotSchema).optional(),
     // localStorage section: keys + values are strings on export. We accept any
     // value type here (the import loop already skips non-string values) so a
     // forward-compat addition can't get a whole restore rejected.
@@ -127,6 +137,7 @@ export interface ImportPayload {
   daily_data?: any[];
   user_tags?: any[];
   image_blobs?: any[];
+  pattern_snapshots?: any[];
   local_storage?: Record<string, unknown>;
 }
 

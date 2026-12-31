@@ -52,7 +52,8 @@ import * as nodeCrypto from 'crypto'
 
 import { deriveSession, namespaceForPin } from '../database/session-crypto'
 import { closeDB, db, getDB, initializeDatabase } from '../database/dexie-db'
-import { exportAllData, importData } from '../database/migration-helper'
+import { exportAllData, leftOutNote, importData } from '../database/migration-helper'
+import { packPatternHistory } from '../database/pattern-history-backup'
 import { evidenceFromRows, fitPhoto } from './report-evidence'
 
 // Looked up softly, so this same file can run against the old code and fail there.
@@ -196,6 +197,30 @@ async function main() {
   const tall = fitPhoto(1200, 1600, 520, 420), tiny = fitPhoto(100, 50, 520, 420)
   check('a tall photo keeps its shape and fits', Math.abs(tall.w / tall.h - 0.75) < 0.001 && tall.h <= 420 && tall.w <= 520)
   check('a tiny photo is not blown up', tiny.w === 100 && tiny.h === 50)
+
+  say('\n8b. Pattern history travels in a backup too')
+  const run = (day: number, results: string) => ({
+    run_at: `2026-04-0${day}T10:00:00.000Z`, window_days: 90, insight_count: 1, high_priority_count: 0,
+    snapshot_json: JSON.stringify({ v1: results }), summary: '1 insight (0 high-priority)', is_auto: false,
+  })
+  const runsNow = async () => (await db.pattern_snapshots.orderBy('run_at').toArray()).map(r => JSON.parse(r.snapshot_json).v1)
+  await db.pattern_snapshots.bulkAdd([run(1, 'first'), run(2, 'second')] as any)
+  const withRuns = await exportAllData()
+  await db.pattern_snapshots.clear()
+  await importData(withRuns)
+  check('both runs come back, results and all', JSON.stringify(await runsNow()) === '["first","second"]', JSON.stringify(await runsNow()))
+  await importData(withRuns)
+  check('restoring again makes no second copy', (await runsNow()).length === 2)
+  await db.pattern_snapshots.clear()
+  await db.pattern_snapshots.add(run(1, 'already here') as any)
+  await importData(withRuns)
+  check('a run already here is left alone, and the missing one is added', JSON.stringify(await runsNow()) === '["already here","second"]')
+  check('sync does not carry them', JSON.parse(await (exportAllData as any)(undefined, { photos: false })).pattern_snapshots === undefined)
+  const packTight = await packPatternHistory(getDB(), run(2, 'second').snapshot_json.length)
+  check('too much history: keeps the newest and counts the rest', packTight.leftOut === 1 && packTight.runs[0].run_at.startsWith('2026-04-02'))
+  check('...and the backup message says so', /oldest pattern analysis didn't fit/.test(leftOutNote('{"pattern_runs_left_out":1}')) && leftOutNote('{}') === '')
+  const refused = await importData(JSON.stringify({ pattern_snapshots: [{ run_at: 5 }] })).then(() => false, () => true)
+  check('a damaged run is refused before anything is written', refused && (await runsNow()).length === 2)
 
   say('\n9. Somebody else unlocks while a sync is still arriving')
   const first = getDB()
