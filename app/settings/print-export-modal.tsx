@@ -25,7 +25,7 @@ import { CATEGORIES, formatDateForStorage, db } from "@/lib/database/dexie-db"
 import { useToast } from "@/hooks/use-toast"
 import { generateMedicalReport } from "@/lib/pdf-report-generator"
 import { isDisabilityRow, isEmploymentRow, isMissedWorkRow } from "@/lib/services/report-facts"
-import { ALWAYS_LEFT_OUT, isLeftOut, savedAnalysisFits, withoutTaggedRows } from "@/lib/services/report-leave-outs"
+import { isLeftOut, savedAnalysisFits, tagsToOffer, withoutTaggedRows } from "@/lib/services/report-leave-outs"
 import { unpackTrackerEntries } from "@/lib/services/tracker-entries"
 import { evidenceFromRows, loadEvidence, type EvidenceChoice } from "@/lib/services/report-evidence"
 import { medicationsForReport } from "@/lib/services/report-medications"
@@ -334,20 +334,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
         loadDiabetesRange(dateRangeStart, dateRangeEnd),
       ]).then(([shelves, diabetes]) => {
         const records = [...shelves.flat().filter((r: any) => !r?.metadata?.deleted_at), { content: { entries: diabetes } }]
-        const tagSet = new Set<string>()
-        for (const r of records) {
-          {
-            for (const e of unpackTrackerEntries(r.content)) {
-              if (e?.tags && Array.isArray(e.tags)) {
-                for (const tag of e.tags) {
-                  // NOPE is always left out, and the app's own labels aren't anybody's choice to make
-                  if (tag && String(tag).trim().toLowerCase() !== ALWAYS_LEFT_OUT && !TAGS_THE_APP_ADDS.includes(tag)) tagSet.add(tag)
-                }
-              }
-            }
-          }
-        }
-        setAvailableTags(Array.from(tagSet).sort())
+        setAvailableTags(tagsToOffer(records, TAGS_THE_APP_ADDS))
       }).catch(() => {})
     }
   }, [step, dateRangeStart, dateRangeEnd])

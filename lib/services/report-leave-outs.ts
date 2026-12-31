@@ -14,7 +14,7 @@
 import { unpackTrackerEntries } from './tracker-entries'
 
 /** Always left out. Nobody has to remember to tick it. */
-export const ALWAYS_LEFT_OUT = 'nope'
+const ALWAYS_LEFT_OUT = 'nope'
 const plain = (tag: unknown): string => String(tag).trim().toLowerCase()
 
 /** Does this one thing carry NOPE, or a tag the person chose to leave out? */
@@ -49,15 +49,27 @@ export function withoutTags(content: any, chosen: string[] = []): any | null {
   return content
 }
 
+/**
+ * Whose tags count for a row? An entry with its own list, even an empty one, speaks for itself. The row's tags
+ * only speak for a single entry that has none: with several, the row remembers the LAST one's tags, and it may
+ * still hold the tags of a neighbour that was deleted.
+ */
+const rowSpeaks = (row: { content?: any; tags?: string[] }): boolean => {
+  const entries = unpackTrackerEntries(row.content)
+  return entries.length <= 1 && !Array.isArray(entries[0]?.tags)
+}
+
+/** Every tag that could be left out, for the list a person picks from. Same rule as the leaving-out itself. */
+export function tagsToOffer(rows: { content?: any; tags?: string[] }[], appsOwn: readonly string[] = []): string[] {
+  const all = rows.flatMap(row => [...unpackTrackerEntries(row.content).flatMap(e => e.tags ?? []), ...(rowSpeaks(row) ? row.tags ?? [] : [])])
+  return [...new Set(all.filter(t => t && plain(t) !== ALWAYS_LEFT_OUT && !appsOwn.includes(t)))].sort()
+}
+
 /** The same for a list of saved rows. */
 export function withoutTaggedRows<T extends { content?: any; tags?: string[] }>(rows: T[], chosen: string[] = []): T[] {
   const kept: T[] = []
   for (const row of rows) {
-    // Some pages save the tags on the row instead of inside the entry. A row holding several entries only
-    // remembers the LAST one's tags, so there the row's tags can't speak for the others. An entry with its own
-    // list, even an empty one, speaks for itself: the row may still hold the tags of a neighbour that was deleted.
-    const entries = unpackTrackerEntries(row.content)
-    if (entries.length <= 1 && !Array.isArray(entries[0]?.tags) && isLeftOut(row, chosen)) continue
+    if (rowSpeaks(row) && isLeftOut(row, chosen)) continue
     const content = withoutTags(row.content, chosen)
     if (content !== null) kept.push(content === row.content ? row : { ...row, content })
   }

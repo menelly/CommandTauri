@@ -10,7 +10,7 @@ import {
   isDisabilityRow, isEmploymentRow, isMissedWorkRow, isMultiRescue, isSyncope, meanOrNull, medScheduleParts, movementEnergy, sensorFacts,
   neededEmergencyCare, usedEpinephrine,
 } from './report-facts'
-import { isLeftOut, savedAnalysisFits, withoutTaggedRows, withoutTags } from './report-leave-outs'
+import { isLeftOut, savedAnalysisFits, tagsToOffer, withoutTaggedRows, withoutTags } from './report-leave-outs'
 import { dosesByName, summarizeAdherence } from '../medications/adherence'
 
 let failed = 0
@@ -129,6 +129,9 @@ check('...every one left out', withoutTags(nested([{ id: 1, tags: ['nope'] }])),
 check('...nothing to leave out: untouched', withoutTags(nested([ok])), nested([ok]))
 check('...and the saved analysis does not fit', savedAnalysisFits({ rows: [{ subcategory: 'pain', content: nested([{ tags: ['nope'] }, ok]) }], untickedKeys: [], chosenTags: [], runAt: '2026-02-01', skippedNope: false }), false)
 check("an entry's own empty list wins over the row's leftover tags", withoutTaggedRows([{ tags: ['nope'], content: { entries: [{ id: 1, tags: [] }] } }]).length, 1)
+check('the list to pick from: entry tags, row-only tags, no NOPE, none of the app\'s own labels', tagsToOffer([
+  { content: { entries: [{ tags: ['cake', 'Nope'] }, { tags: ['work'] }] }, tags: ['stale'] }, { content: { note: 'x' }, tags: ['private', 'auto-added'] },
+], ['auto-added']), ['cake', 'private', 'work'])
 check('one entry with its tags on the row: left out', withoutTaggedRows([{ tags: ['nope'], content: { text: 'x' } }]), [])
 
 // may the report reprint the saved analysis of everything?
