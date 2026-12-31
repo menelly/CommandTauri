@@ -17,8 +17,8 @@ import { Database, Download, Upload, Trash2 } from "lucide-react"
 import { exportAllData, importData, leftOutNote } from "@/lib/database/migration-helper"
 import { encryptBackup, decryptBackup, downloadBackup, ENCRYPTED_BACKUP_FORMAT } from "@/lib/database/encrypted-export"
 import { openImportFile } from "@/lib/export-file"
-import { getNamespaceId, namespaceForPin, clearSessionKey, clearNamespacePointer } from "@/lib/database/session-crypto"
-import { deleteCurrentProfile } from "@/lib/database/dexie-db"
+import { getNamespaceId, namespaceForPin } from "@/lib/database/session-crypto"
+import { deleteProfile } from "@/lib/database/dexie-db"
 import { cancelAllMedicationReminders, leaveAlarmsForNextSignIn } from "@/lib/services/medication-reminder-scheduler"
 import { cancelAllAppointmentReminders } from "@/lib/services/appointment-reminder-scheduler"
 import { recordBackup } from "@/lib/backup-reminder"
@@ -180,16 +180,21 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       destructive: true,
     })
     if (!ok) { setDeleteArmed(false); setDeleteConfirmPin(''); return }
+    // 🛑 Everything from here on is for the profile whose PIN was typed, and nobody else. If another one got
+    // unlocked while a question was on the screen, stop.
+    const stopIfSomebodyElse = () => {
+      if (getNamespaceId() !== activeNs) throw new Error('A different profile is unlocked now, so nothing was deleted.')
+    }
     try {
+      stopIfSomebodyElse()
       // ⏰ Alarms first, while we still know whose they are: the phone holds them outside the app, so
       // without this it would keep announcing the medicines of a profile that no longer exists.
-      const stuckAlarms = [...await cancelAllMedicationReminders(), ...await cancelAllAppointmentReminders()]
-      const { openElsewhere } = await deleteCurrentProfile()
+      const stuckAlarms = await cancelAllMedicationReminders()
+      stopIfSomebodyElse()
+      stuckAlarms.push(...await cancelAllAppointmentReminders())
+      const { openElsewhere } = await deleteProfile(activeNs) // checks again, and locks this profile
       leaveAlarmsForNextSignIn(stuckAlarms)
-      // Drop the session so the app reopens at the locked screen, not this profile:
-      // wipe the in-memory key + namespace pointer + persisted session hints.
-      clearSessionKey()
-      clearNamespacePointer()
+      // Old session hints, so the app reopens at the locked screen.
       try {
         localStorage.removeItem('currentUserPin')
         localStorage.removeItem('chaos-user-pin') // legacy (transitional)

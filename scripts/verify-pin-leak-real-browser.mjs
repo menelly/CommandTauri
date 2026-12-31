@@ -91,7 +91,7 @@ const result = await page.evaluate(async (sources) => {
     check('both: PIN-named database gone', (await holding(PIN)) === 0)
     const p = new d.ChaosCommandCenterDB(d.parkedLegacyNamespace(r.ns)); await p.open(); const pr = await p.daily_data.toArray(); p.close()
     check('both: 2 legacy entries parked and readable', pr.length === 2 && pr.every(x => x.content.where === 'legacy'), pr.length + ' rows')
-    await d.deleteCurrentProfile(); check('both: delete-profile removes the parked database too', !(await names()).includes('ChaosCommand_' + d.parkedLegacyNamespace(r.ns)))
+    await d.deleteProfile(r.ns); check('both: delete-profile removes the parked database too', !(await names()).includes('ChaosCommand_' + d.parkedLegacyNamespace(r.ns)))
     lock() }
   const pins = ['zqreal1new', 'zqreal2stub', 'zqreal3data', 'zqreal4both']
   check('no app log line contains a PIN', logged.filter(l => pins.some(p => l.includes(p))).length === 0)

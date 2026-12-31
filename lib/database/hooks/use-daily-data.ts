@@ -175,7 +175,9 @@ export function useDailyData(): UseDailyDataReturn {
       const now = getCurrentTimestamp();
       const db = getDB(); // hold on to THIS person's database: if somebody else unlocks meanwhile, this fails instead of landing in theirs
 
-      await afterEarlierSaves(JSON.stringify([date, category, subcategory]), async () => {
+      // 🔒 Look and write in ONE transaction. The line above keeps this window's saves in order; the database
+      // itself makes a second window wait its turn, so two windows can't both find nothing and add two. (Nova)
+      await afterEarlierSaves(JSON.stringify([date, category, subcategory]), () => db.transaction('rw', db.daily_data, async () => {
         // Is there already one? Read it straight from the database: if the READ fails, the save has to
         // fail out loud too. (getSpecificData turns a failed read into "nothing there", and then this
         // added a second copy, said "saved", and the old words kept showing.)
@@ -214,7 +216,7 @@ export function useDailyData(): UseDailyDataReturn {
 
           await db.daily_data.add(newRecord);
         }
-      });
+      }));
 
       console.log(`💾 DEXIE: Saved ${date}/${category}/${subcategory}`);
     } catch (err) {

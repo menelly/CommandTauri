@@ -47,18 +47,18 @@ const manifestKey = (): string => `${OLD_SHARED_MANIFEST_KEY}:${getNamespaceId()
 const whose = (): string => (getNamespaceId() || 'none').slice(0, 8)
 export const DISCREET_REMINDERS_KEY = 'chaos-discreet-reminders'
 
-function readManifest(): string[] {
+function readManifest(key: string): string[] {
   if (typeof window === 'undefined') return []
   try {
-    const raw = localStorage.getItem(manifestKey())
+    const raw = localStorage.getItem(key)
     const parsed = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed) ? parsed : []
   } catch { return [] }
 }
 
-function writeManifest(keys: string[]): void {
+function writeManifest(key: string, keys: string[]): void {
   if (typeof window === 'undefined') return
-  try { localStorage.setItem(manifestKey(), JSON.stringify(keys)) } catch { /* non-fatal */ }
+  try { localStorage.setItem(key, JSON.stringify(keys)) } catch { /* non-fatal */ }
 }
 
 /**
@@ -185,8 +185,9 @@ export async function cancelReminderKeys(keys: string[]): Promise<string[]> {
 /** Cancel every medication reminder we previously armed. Returns the ones the phone wouldn't cancel;
  *  those stay on the list, so the next try still knows about them. */
 export async function cancelAllMedicationReminders(): Promise<string[]> {
-  const stuck = await cancelReminderKeys([...readManifest(), ...takeOldSharedManifest()])
-  writeManifest(stuck)
+  const list = manifestKey() // this person's list from start to finish, even if somebody else signs in meanwhile
+  const stuck = await cancelReminderKeys([...readManifest(list), ...takeOldSharedManifest()])
+  writeManifest(list, stuck)
   return stuck
 }
 
@@ -227,7 +228,9 @@ export async function syncMedicationReminders(medications: Medication[], force =
   if (!force && fingerprint === _lastMedFingerprint) return _lastMedArmed
 
   // Always clear the prior set first so edits/deletes/toggles never orphan alarms.
+  const list = manifestKey(), me = whose()
   const stuck = await cancelAllMedicationReminders()
+  if (manifestKey() !== list) return 0 // somebody else signed in: these medicines aren't theirs
 
   if (!medsCategoryOn()) {
     _lastMedFingerprint = fingerprint
@@ -274,7 +277,7 @@ export async function syncMedicationReminders(medications: Medication[], force =
     if (mobile) {
       // Stable key per TIME bucket → re-syncing unchanged meds re-arms the same
       // id (cancel-then-add inside the helper = no duplicate).
-      const key = `med-reminder-bucket-${whose()}-${hm.hour}-${hm.minute}`
+      const key = `med-reminder-bucket-${me}-${hm.hour}-${hm.minute}`
       const ok = await scheduleRecurringOsNotification({
         key, title, body,
         match: { hour: hm.hour, minute: hm.minute },
@@ -291,14 +294,14 @@ export async function syncMedicationReminders(medications: Medication[], force =
         fire.setDate(fire.getDate() + off)
         fire.setHours(hm.hour, hm.minute, 0, 0)
         if (fire.getTime() <= now) continue
-        const id = `med-reminder-bucket-${whose()}-${hm.hour}-${hm.minute}-${fire.toISOString().split('T')[0]}`
+        const id = `med-reminder-bucket-${me}-${hm.hour}-${hm.minute}-${fire.toISOString().split('T')[0]}`
         await scheduleReminder({ id, title, body, fireAt: fire.toISOString(), source: 'med-reminder' })
         armedKeys.push(id); armed++
       }
     }
   }
 
-  writeManifest([...new Set([...stuck, ...armedKeys])])
+  writeManifest(list, [...new Set([...stuck, ...armedKeys])])
   _lastMedFingerprint = fingerprint
   _lastMedArmed = armed
   return armed

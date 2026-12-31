@@ -372,7 +372,10 @@ export const closeDB = (): void => {
 };
 
 /**
- * Permanently delete THIS profile's data — only the currently-logged-in PIN's database.
+ * Permanently delete ONE profile's data: the one named, and only while it's the one logged in.
+ *
+ * 🛑 It must be told WHOSE (Nova's find): it used to look up "whoever is logged in" at the last moment. If
+ * somebody else unlocked while "are you sure?" was on the screen, it would have deleted THEIRS.
  *
  * Deliberately scoped to ONE PIN. Profiles are separate people: deleting your own data must never
  * touch another PIN on the same device (e.g. a parent must not be able to wipe their kid's profile).
@@ -393,15 +396,15 @@ export const closeDB = (): void => {
  *
  * Returns the database name, and `openElsewhere: true` when the rows are gone but another window still
  * holds the empty shell.
- * Throws if no PIN is currently set (nothing scoped to delete).
+ * Throws, touching nothing, if that profile isn't the one logged in.
  */
 export interface ProfileDeleteResult { dbName: string; openElsewhere: boolean }
 
-export async function deleteCurrentProfile(waitForOtherWindowsMs = 3000): Promise<ProfileDeleteResult> {
-  if (typeof window === 'undefined') throw new Error('deleteCurrentProfile is client-only');
-
-  const ns = getNamespaceId();
-  if (!ns) throw new Error('No profile is currently logged in — nothing to delete.');
+export async function deleteProfile(ns: string, waitForOtherWindowsMs = 3000): Promise<ProfileDeleteResult> {
+  if (typeof window === 'undefined') throw new Error('deleteProfile is client-only');
+  if (!isNamespaceId(ns) || getNamespaceId() !== ns) {
+    throw new Error('A different profile is unlocked now, so nothing was deleted.');
+  }
 
   const dbName = `ChaosCommand_${ns}`;
   clearSessionKey(); // from here on, nothing in this window can save into the profile
@@ -414,7 +417,7 @@ export async function deleteCurrentProfile(waitForOtherWindowsMs = 3000): Promis
 
   // The rows are gone, so now forget the profile. Other windows showing it hear this and lock
   // themselves (see components/app-wrapper.tsx), which also makes them let go of the database.
-  clearNamespacePointer();
+  if (getNamespaceId() === ns) clearNamespacePointer(); // (unless somebody else signed in meanwhile)
   forgetProfileKeys(ns);
 
   let openElsewhere = false;

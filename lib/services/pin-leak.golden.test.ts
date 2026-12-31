@@ -78,7 +78,7 @@ import Dexie from 'dexie'
 
 import { deriveSession, namespaceForPin, getNamespaceId, clearSessionKey, clearNamespacePointer } from '../database/session-crypto'
 import * as dexieDb from '../database/dexie-db'
-import { ChaosCommandCenterDB, getDB, closeDB, initializeDatabase, deleteCurrentProfile } from '../database/dexie-db'
+import { ChaosCommandCenterDB, getDB, closeDB, initializeDatabase, deleteProfile } from '../database/dexie-db'
 import { migratePlaintextProfileIfNeeded } from '../database/migrate-to-encrypted'
 import { exportAllData, importData } from '../database/migration-helper'
 import { migrateProfileKeys, setPref, getPref } from '../prefs'
@@ -410,7 +410,7 @@ async function main() {
     stillParked.close()
 
     // "Delete my data" must take the parked copy too.
-    await deleteCurrentProfile()
+    await deleteProfile(getNamespaceId()!)
     check('deleting the profile also deletes its parked database', !(await dbNames()).includes(parkedName))
     lock()
   }

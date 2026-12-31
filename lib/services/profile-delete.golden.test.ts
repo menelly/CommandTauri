@@ -25,7 +25,7 @@ const store = new Map<string, string>()
 }
 
 import Dexie from 'dexie'
-import { deleteCurrentProfile } from '../database/dexie-db'
+import { deleteProfile } from '../database/dexie-db'
 
 let pass = 0, fail = 0
 function check(name: string, ok: boolean) {
@@ -79,7 +79,7 @@ const names = async () => (await indexedDB.databases()).map(d => d.name!)
 async function main() {
   console.log('\n1. An ordinary delete')
   await fresh()
-  const plain = await deleteCurrentProfile(50)
+  const plain = await deleteProfile(MINE, 50)
   const left = await names()
   check('the database and its parked copy are gone', !left.some(n => n.includes(MINE)))
   check('nobody else had it open, and it says so', plain.openElsewhere === false)
@@ -94,7 +94,7 @@ async function main() {
   console.log('\n2. Another window is holding it open')
   await fresh()
   const held = await holdOpen(MINE)
-  const blocked = await deleteCurrentProfile(50)
+  const blocked = await deleteProfile(MINE, 50)
   check('it says another window has it open', blocked.openElsewhere === true)
   check('and every row is really gone anyway', (await rowsIn(held)) === 0)
   held.close()
@@ -110,13 +110,26 @@ async function main() {
     return realClear.call(this)
   }
   let said = ''
-  try { await deleteCurrentProfile(50) } catch (e) { said = (e as Error).message }
+  try { await deleteProfile(MINE, 50) } catch (e) { said = (e as Error).message }
   IDBObjectStore.prototype.clear = realClear
   check('it does NOT claim success', said !== '')
   const still = await holdOpen(MINE)
   check('nothing was half-erased: all four rows are still there', (await rowsIn(still)) === 4)
   still.close()
   check('the small lists are still there too', LISTS(MINE).every(k => store.has(k)))
+
+  console.log('\n4. Somebody else unlocked while "are you sure?" was on the screen')
+  await fresh()
+  store.set('cc.ns', THEIRS)
+  let refused = ''
+  try { await deleteProfile(MINE, 50) } catch (e) { refused = (e as Error).message }
+  check('it refuses', /nothing was deleted/.test(refused))
+  for (const who of [MINE, THEIRS]) {
+    const db = await holdOpen(who)
+    check(`${who === MINE ? 'the first' : 'the second'} person still has every row`, (await rowsIn(db)) === 4)
+    db.close()
+  }
+  check('nobody was logged out by it', store.get('cc.ns') === THEIRS)
 
   console.log(`\n${pass} passed, ${fail} failed\n`)
   process.exit(fail ? 1 : 0)

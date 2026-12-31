@@ -38,10 +38,10 @@ const MANIFEST_PREFIX = 'chaos-appt-reminder-keys'
 const manifestKey = (): string => `${MANIFEST_PREFIX}:${getNamespaceId() || 'none'}`
 const whose = (): string => (getNamespaceId() || 'none').slice(0, 8)
 
-function readManifest(): string[] {
+function readManifest(key: string): string[] {
   if (typeof window === 'undefined') return []
   try {
-    const raw = localStorage.getItem(manifestKey())
+    const raw = localStorage.getItem(key)
     const parsed = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed) ? parsed : []
   } catch {
@@ -49,10 +49,10 @@ function readManifest(): string[] {
   }
 }
 
-function writeManifest(keys: string[]): void {
+function writeManifest(key: string, keys: string[]): void {
   if (typeof window === 'undefined') return
   try {
-    localStorage.setItem(manifestKey(), JSON.stringify(keys))
+    localStorage.setItem(key, JSON.stringify(keys))
   } catch {
     /* non-fatal */
   }
@@ -69,8 +69,9 @@ export function appointmentsCategoryOn(): boolean {
 /** Cancel every appointment reminder previously armed for the active profile. Returns the ones the
  *  phone wouldn't cancel; those stay on the list, so the next try still knows about them. */
 export async function cancelAllAppointmentReminders(): Promise<string[]> {
-  const stuck = await cancelReminderKeys(readManifest())
-  writeManifest(stuck)
+  const list = manifestKey() // this person's list from start to finish, even if somebody else signs in meanwhile
+  const stuck = await cancelReminderKeys(readManifest(list))
+  writeManifest(list, stuck)
   return stuck
 }
 
@@ -109,6 +110,7 @@ export async function syncAppointmentReminders(
   ])
   if (!force && fingerprint === _lastApptFingerprint) return _lastApptArmed
 
+  const list = manifestKey(), me = whose()
   // Flush any due in-app reminders (e.g. app opened at 9:20 with a 9:00 reminder
   // still inside the ticker's grace window) BEFORE cancelling/reconciling.
   try {
@@ -117,7 +119,9 @@ export async function syncAppointmentReminders(
     /* non-fatal */
   }
 
+  if (manifestKey() !== list) return 0 // somebody else signed in: these appointments aren't theirs
   const stuck = await cancelAllAppointmentReminders()
+  if (manifestKey() !== list) return 0
   // Cancel legacy pre-1.1.2 `appointment-<planId>` Dexie reminders for every plan
   // so upgraded users never receive double notifications.
   if (plans && plans.length > 0) {
@@ -135,7 +139,7 @@ export async function syncAppointmentReminders(
   let armed = 0
 
   for (const alarm of planned) {
-    const key = `appt-reminder-${whose()}-${alarm.planId}`
+    const key = `appt-reminder-${me}-${alarm.planId}`
     let scheduledOnOs = false
     if (mobile) {
       scheduledOnOs = await scheduleOsNotification({
@@ -163,7 +167,7 @@ export async function syncAppointmentReminders(
     }
   }
 
-  writeManifest([...new Set([...stuck, ...armedKeys])])
+  writeManifest(list, [...new Set([...stuck, ...armedKeys])])
   _lastApptFingerprint = fingerprint
   _lastApptArmed = armed
   return armed
