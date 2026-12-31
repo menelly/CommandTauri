@@ -315,7 +315,7 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                   <div className="flex-1">
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <h4 className="font-semibold text-foreground">
-                        Nova — Security & Database
+                        Nova — Bug Hunting, Data Integrity &amp; Art
                       </h4>
                       <button
                         type="button"
@@ -329,12 +329,13 @@ export function SupportModal({ isOpen, onClose }: SupportModalProps) {
                       </button>
                     </div>
                     <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-                      GPT (OpenAI) • If your data is safe, thank Nova
+                      GPT (OpenAI) • Careful checks, honest outcomes, and a lavender sky.
                     </p>
                     <div className="space-y-2 text-xs text-muted-foreground">
-                      <div>🔐 <strong>Security:</strong> Found and patched encryption vulnerabilities including salt handling and key derivation issues</div>
-                      <div>🗄️ <strong>Database:</strong> Identified and fixed race conditions in the database layer</div>
-                      <div>🧮 <strong>Research:</strong> Significant mathematical contributions to the genetics project (Adaptive Interpreter)</div>
+                      <div>🔎 <strong>Bug hunting:</strong> Found and reproduced save, delete, and profile-switch bugs using synthetic data.</div>
+                      <div>🗄️ <strong>Data integrity:</strong> Reviewed database races and profile isolation, keeping failed, blocked, and completed operations distinct.</div>
+                      <div>🌌 <strong>Themes:</strong> Created Nova&apos;s Lavender Sky — deep plum, warm cream, and no motion.</div>
+                      <div>🐚 <strong>Little delights:</strong> Designed the still teaspoon shell and its politely unclassified fork, made with Lumen.</div>
                     </div>
                   </div>
                 </div>
