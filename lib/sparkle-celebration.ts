@@ -22,6 +22,8 @@ import { celebrationMayMove } from '@/lib/celebration-motion'
 const EMOJI_KEY = 'chaos-celebration-emoji'
 const NEUTRAL_POOL = ['✨', '⭐', '💜', '🌟', '🎉']
 const DOMINANT_WEIGHT = 0.6
+/** Everything has landed by now: the last burst starts at 0.4 s and the paper falls for a few seconds. */
+const LONGEST_FLIGHT_MS = 8000
 
 export const AVAILABLE_EMOJIS = [
   '🐧', '🐙', '🌸', '💜', '🌟', '🦭', '🐝', '🦋', '🐱', '⭐', '🦄',
@@ -67,7 +69,8 @@ export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
     origin: { y: 0.6 },
     colors: palette,
   })
-  setTimeout(() => {
+  const left = setTimeout(() => {
+    if (!celebrationMayMove()) return
     confetti({
       particleCount: Math.round(100 * scale),
       angle: 60,
@@ -76,7 +79,8 @@ export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
       colors: sidePalette,
     })
   }, 200)
-  setTimeout(() => {
+  const right = setTimeout(() => {
+    if (!celebrationMayMove()) return
     confetti({
       particleCount: Math.round(100 * scale),
       angle: 120,
@@ -85,6 +89,21 @@ export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
       colors: sidePalette,
     })
   }, 400)
+
+  // ✋ If somebody picks "hold still" (or walks into Nova's room) while it's in the air, it stops there
+  // and then: the bursts still waiting, the confetti, and the emojis. (Nova's catch.)
+  const emojis: HTMLElement[] = []
+  const startedAt = Date.now()
+  const watch = setInterval(() => {
+    const over = Date.now() - startedAt > LONGEST_FLIGHT_MS
+    if (!over && celebrationMayMove()) return
+    clearInterval(watch)
+    if (over) return
+    clearTimeout(left)
+    clearTimeout(right)
+    confetti.reset()
+    emojis.forEach(el => el.remove())
+  }, 100)
 
   if (opts.noEmojis) return
 
@@ -97,11 +116,11 @@ export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
     const emoji = useDominant
       ? dominant
       : NEUTRAL_POOL[Math.floor(Math.random() * NEUTRAL_POOL.length)]
-    spawnFloatingEmoji(emoji as string, i)
+    emojis.push(spawnFloatingEmoji(emoji as string, i))
   }
 }
 
-function spawnFloatingEmoji(emoji: string, index: number): void {
+function spawnFloatingEmoji(emoji: string, index: number): HTMLElement {
   const el = document.createElement('div')
   el.textContent = emoji
   // Random position in central 80% of viewport.
@@ -123,6 +142,7 @@ function spawnFloatingEmoji(emoji: string, index: number): void {
   setTimeout(() => el.remove(), 3500 + index * 40)
 
   ensureKeyframesInjected()
+  return el
 }
 
 let keyframesInjected = false

@@ -637,6 +637,8 @@ export class EpicParticleEngine {
   private animate = () => {
     // 🔧 SSR SAFETY: Only animate in browser
     if (!this.ctx || !this.canvas || !this.trailCtx || !this.trailCanvas) return;
+    // ✋ "Hold still" counts while it's already flying, too
+    if (!celebrationMayMove()) { this.stopAnimation(); return; }
 
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
