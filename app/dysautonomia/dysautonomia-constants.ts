@@ -72,12 +72,21 @@ export const EPISODE_TYPES = [
   }
 ] as const
 
+// 🫨 Passing out and nearly passing out are two different answers, and a doctor needs to know which.
+// They used to share one box. Same words as the heart tracker, so the printout counts them together.
+export const FAINT_CHOICES = ['Syncope (full faint)', 'Pre-syncope (near-faint)'] as const
+const OLD_SHARED_FAINT_BOX = 'Fainting/Near Fainting'
+
+/** The boxes to show: today's list, plus the old shared box on an older entry that has it ticked. */
+export const symptomChoices = (choices: readonly string[], ticked: readonly string[]): string[] =>
+  ticked.includes(OLD_SHARED_FAINT_BOX) ? [OLD_SHARED_FAINT_BOX, ...choices] : [...choices]
+
 // Comprehensive Dysautonomia Symptoms
 export const DYSAUTONOMIA_SYMPTOMS = [
   // Orthostatic/POTS Symptoms
   'Dizziness',
   'Lightheadedness',
-  'Fainting/Near Fainting',
+  ...FAINT_CHOICES,
   'Heart Palpitations',
   'Chest Pain',
   'Shortness of Breath',

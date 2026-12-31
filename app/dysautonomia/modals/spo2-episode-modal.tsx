@@ -42,7 +42,7 @@ import { Separator } from '@/components/ui/separator'
 import { Activity, AlertTriangle } from 'lucide-react'
 
 import { DysautonomiaEntry, EpisodeModalProps } from '../dysautonomia-types'
-import { DYSAUTONOMIA_SYMPTOMS, DYSAUTONOMIA_TRIGGERS, DYSAUTONOMIA_INTERVENTIONS, POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor } from '../dysautonomia-constants'
+import { DYSAUTONOMIA_SYMPTOMS, DYSAUTONOMIA_TRIGGERS, DYSAUTONOMIA_INTERVENTIONS, POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor, symptomChoices } from '../dysautonomia-constants'
 import { TagInput } from '@/components/tag-input'
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 
@@ -267,7 +267,7 @@ export function SpO2EpisodeModal({ isOpen, onClose, onSave, editingEntry }: Epis
           <div className="space-y-3">
             <Label>Symptoms During Episode</Label>
             <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-              {DYSAUTONOMIA_SYMPTOMS.map((symptom) => (
+              {symptomChoices(DYSAUTONOMIA_SYMPTOMS, symptoms).map((symptom) => (
                 <div key={symptom} className="flex items-center space-x-2">
                   <Checkbox
                     id={`symptom-${symptom}`}

@@ -42,7 +42,7 @@ import { RotateCcw, Plus } from 'lucide-react'
 
 // Local imports
 import { DysautonomiaEntry, EpisodeModalProps } from '../dysautonomia-types'
-import { DYSAUTONOMIA_SYMPTOMS, DYSAUTONOMIA_TRIGGERS, DYSAUTONOMIA_INTERVENTIONS, POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor } from '../dysautonomia-constants'
+import { DYSAUTONOMIA_SYMPTOMS, DYSAUTONOMIA_TRIGGERS, DYSAUTONOMIA_INTERVENTIONS, POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor, symptomChoices } from '../dysautonomia-constants'
 import { TagInput } from '@/components/tag-input'
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 
@@ -238,7 +238,7 @@ export function GeneralEpisodeModal({ isOpen, onClose, onSave, editingEntry }: E
           <div className="space-y-3">
             <Label>Dysautonomia Symptoms</Label>
             <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-              {DYSAUTONOMIA_SYMPTOMS.map((symptom) => (
+              {symptomChoices(DYSAUTONOMIA_SYMPTOMS, symptoms).map((symptom) => (
                 <div key={symptom} className="flex items-center space-x-2">
                   <Checkbox
                     id={`symptom-${symptom}`}

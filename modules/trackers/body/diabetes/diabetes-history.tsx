@@ -39,14 +39,14 @@ import { shiftDay } from './diabetes-merge'
 import { DiabetesEntry, Timer, DiabetesHistoryProps } from './diabetes-types'
 import { getTimeRemaining, getBGRangeInfo } from './diabetes-constants'
 
-export function DiabetesHistory({}: DiabetesHistoryProps) {
+export function DiabetesHistory({ refreshCount }: DiabetesHistoryProps) {
   const [historyEntries, setHistoryEntries] = useState<DiabetesEntry[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [dateRange, setDateRange] = useState(7) // Days to look back
 
   useEffect(() => {
     loadHistoryData()
-  }, [dateRange])
+  }, [dateRange, refreshCount])
 
   const loadHistoryData = async () => {
     setIsLoading(true)

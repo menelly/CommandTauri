@@ -42,7 +42,7 @@ import { Activity, Plus } from 'lucide-react'
 
 // Local imports
 import { DysautonomiaEntry, EpisodeModalProps } from '../dysautonomia-types'
-import { POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor } from '../dysautonomia-constants'
+import { POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor, symptomChoices, FAINT_CHOICES } from '../dysautonomia-constants'
 import { TagInput } from '@/components/tag-input'
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 
@@ -52,7 +52,7 @@ const BP_SYMPTOMS = [
   'Blood Pressure Spike',
   'Dizziness',
   'Lightheadedness',
-  'Fainting/Near Fainting',
+  ...FAINT_CHOICES,
   'Cold Hands/Feet',
   'Flushing',
   'Chest Pain',
@@ -247,7 +247,7 @@ export function BloodPressureModal({ isOpen, onClose, onSave, editingEntry }: Ep
           <div className="space-y-3">
             <Label>Blood Pressure Symptoms</Label>
             <div className="grid grid-cols-2 gap-2">
-              {BP_SYMPTOMS.map((symptom) => (
+              {symptomChoices(BP_SYMPTOMS, symptoms).map((symptom) => (
                 <div key={symptom} className="flex items-center space-x-2">
                   <Checkbox
                     id={`symptom-${symptom}`}

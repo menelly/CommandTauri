@@ -8,7 +8,8 @@
  * (and CI) invoke — no test framework, no config, just the goldens.
  */
 
-import { execSync } from 'node:child_process'
+import { execFile, execSync } from 'node:child_process'
+import { availableParallelism } from 'node:os'
 import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -37,16 +38,21 @@ try {
   process.exit(1)
 }
 
+// A few at a time: each suite is its own program with its own pretend browser, so they can't
+// disturb each other. Each one's output is printed in one piece when it finishes.
 let failed = 0
-for (const g of goldens) {
-  const js = `${OUT}/${g.replace(/\.ts$/, '.js')}`
-  try {
-    execSync(`node ${js}`, { stdio: 'inherit' })
-  } catch {
-    failed++
-    console.error(`✗ suite failed: ${g}`)
+const waiting = [...goldens]
+const runNext = async () => {
+  for (let g; (g = waiting.shift()); ) {
+    const js = `${OUT}/${g.replace(/\.ts$/, '.js')}`
+    await new Promise(done => execFile(process.execPath, [js], { maxBuffer: 64 * 1024 * 1024 }, (error, out, err) => {
+      process.stdout.write(out + err)
+      if (error) { failed++; console.error(`✗ suite failed: ${g}`) }
+      done()
+    }))
   }
 }
+await Promise.all(Array.from({ length: Math.min(6, availableParallelism()) }, runNext))
 
 try { rmSync(OUT, { recursive: true, force: true }) } catch { /* best-effort cleanup */ }
 

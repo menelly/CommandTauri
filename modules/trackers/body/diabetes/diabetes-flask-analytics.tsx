@@ -42,6 +42,7 @@ interface DiabetesFlaskAnalyticsProps {
   entries: DiabetesEntry[]
   currentDate: string
   loadAllEntries?: (days: number) => Promise<DiabetesEntry[]>
+  refreshCount: number
 }
 
 interface FlaskAnalyticsData {
@@ -81,7 +82,7 @@ interface FlaskAnalyticsData {
   error?: string
 }
 
-export default function DiabetesFlaskAnalytics({ entries, currentDate, loadAllEntries }: DiabetesFlaskAnalyticsProps) {
+export default function DiabetesFlaskAnalytics({ entries, currentDate, loadAllEntries, refreshCount }: DiabetesFlaskAnalyticsProps) {
   const [analyticsData, setAnalyticsData] = useState<FlaskAnalyticsData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -90,7 +91,7 @@ export default function DiabetesFlaskAnalytics({ entries, currentDate, loadAllEn
   // Load local analytics when date range changes
   useEffect(() => {
     loadLocalAnalytics()
-  }, [dateRange])
+  }, [dateRange, refreshCount])
 
   const loadLocalAnalytics = async () => {
     setLoading(true)

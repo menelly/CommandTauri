@@ -45,7 +45,7 @@ import { Heart, Plus } from 'lucide-react'
 
 // Local imports
 import { DysautonomiaEntry, EpisodeModalProps } from '../dysautonomia-types'
-import { POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor } from '../dysautonomia-constants'
+import { POSITION_CHANGES, DURATION_UNITS, getSeverityLabel, getSeverityColor, symptomChoices, FAINT_CHOICES } from '../dysautonomia-constants'
 import { TagInput } from '@/components/tag-input'
 import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapper'
 
@@ -53,7 +53,7 @@ import { KeyboardAvoidingWrapper } from '@/components/ui/keyboard-avoiding-wrapp
 const POTS_SYMPTOMS = [
   'Dizziness',
   'Lightheadedness',
-  'Fainting/Near Fainting',
+  ...FAINT_CHOICES,
   'Heart Palpitations',
   'Chest Pain',
   'Shortness of Breath',
@@ -288,7 +288,7 @@ export function PotsEpisodeModal({ isOpen, onClose, onSave, editingEntry }: Epis
           <div className="space-y-3">
             <Label>POTS Symptoms</Label>
             <div className="grid grid-cols-2 gap-2">
-              {POTS_SYMPTOMS.map((symptom) => (
+              {symptomChoices(POTS_SYMPTOMS, symptoms).map((symptom) => (
                 <div key={symptom} className="flex items-center space-x-2">
                   <Checkbox
                     id={`symptom-${symptom}`}

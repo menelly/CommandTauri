@@ -62,7 +62,8 @@ export interface DiabetesAnalyticsProps {
 }
 
 export interface DiabetesHistoryProps {
-  // No props needed - self-contained
+  /** goes up when something outside the page changed the data: load again */
+  refreshCount: number
 }
 
 export interface TimerManagerProps {

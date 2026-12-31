@@ -44,6 +44,7 @@ import { Badge } from '@/components/ui/badge'
 import { ArrowLeft, Plus, Edit, Trash2, Droplets, Zap, Apple } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { getCurrentTimestamp } from '@/lib/database'
+import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
 import { toast } from '@/hooks/use-toast'
 
 // Local imports
@@ -68,6 +69,7 @@ export default function DiabetesTracker() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [editingEntry, setEditingEntry] = useState<DiabetesEntry | null>(null)
   const [currentDate, setCurrentDate] = useState(formatDateForStorage(new Date()))
+  const [refreshCount, setRefreshCount] = useState(0)
 
   // Form state
   const [formBloodGlucose, setFormBloodGlucose] = useState('')
@@ -86,7 +88,15 @@ export default function DiabetesTracker() {
   // Load data
   useEffect(() => {
     loadEntries()
-  }, [currentDate])
+  }, [currentDate, refreshCount])
+
+  // 🔌 An AI helper just added or fixed something through AI Access: show it now, on whichever tab is
+  // open, instead of after leaving the page and coming back.
+  useEffect(() => {
+    const onAiWrite = () => setRefreshCount(n => n + 1)
+    window.addEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+    return () => window.removeEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+  }, [])
 
   /*
    * EXPIRED-TIMER NOTIFICATIONS REMOVED — 2026-08-02.
@@ -554,7 +564,7 @@ export default function DiabetesTracker() {
 
           {/* History Tab */}
           <TabsContent value="history" className="space-y-6">
-            <DiabetesHistory />
+            <DiabetesHistory refreshCount={refreshCount} />
           </TabsContent>
 
           {/* Analytics Tab */}
@@ -563,6 +573,7 @@ export default function DiabetesTracker() {
               entries={entries}
               currentDate={currentDate}
               loadAllEntries={loadAllEntries}
+              refreshCount={refreshCount}
             />
           </TabsContent>
         </Tabs>
