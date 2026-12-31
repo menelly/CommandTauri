@@ -123,6 +123,12 @@ check('an empty day stays an empty day', [withoutTags([], ['private']), withoutT
 check('words that are not JSON stay (a journal entry)', withoutTags('dear diary', ['private']), 'dear diary')
 const lastOneWasPrivate = { subcategory: 'pain', tags: ['private'], content: { entries: [{ id: 1 }, { id: 2, tags: ['private'] }] } }
 check("a row's tags belong to its last entry, so they never speak for the others", withoutTaggedRows([lastOneWasPrivate], ['private']).map(r => r.content.entries.length), [1])
+const nested = (list: any[]) => ({ entries: JSON.stringify(list) })
+check('the list saved as text inside the wrapper', withoutTags(nested([{ id: 1, tags: ['nope'] }, ok])), { entries: [ok] })
+check('...every one left out', withoutTags(nested([{ id: 1, tags: ['nope'] }])), null)
+check('...nothing to leave out: untouched', withoutTags(nested([ok])), nested([ok]))
+check('...and the saved analysis does not fit', savedAnalysisFits({ rows: [{ subcategory: 'pain', content: nested([{ tags: ['nope'] }, ok]) }], untickedKeys: [], chosenTags: [], runAt: '2026-02-01', skippedNope: false }), false)
+check("an entry's own empty list wins over the row's leftover tags", withoutTaggedRows([{ tags: ['nope'], content: { entries: [{ id: 1, tags: [] }] } }]).length, 1)
 check('one entry with its tags on the row: left out', withoutTaggedRows([{ tags: ['nope'], content: { text: 'x' } }]), [])
 
 // may the report reprint the saved analysis of everything?

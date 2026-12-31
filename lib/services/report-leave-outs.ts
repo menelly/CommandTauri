@@ -32,11 +32,19 @@ export function withoutTags(content: any, chosen: string[] = []): any | null {
   let c = content
   if (typeof c === 'string') { try { c = JSON.parse(c) } catch { return content } }
   if (!c || typeof c !== 'object') return content
-  if (Array.isArray(c)) { const keep = c.filter(e => !isLeftOut(e, chosen)); return keep.length || !c.length ? keep : null }
+  if (Array.isArray(c)) {
+    const keep = c.filter(e => !isLeftOut(e, chosen))
+    return keep.length === c.length ? content : keep.length ? keep : null
+  }
   if (isLeftOut(c, chosen)) return null
+  // Older rows saved the list itself as text, inside the wrapper (Nova's find).
+  if (typeof c.entries === 'string') {
+    const inside = withoutTags(c.entries, chosen)
+    return inside === null ? null : inside === c.entries ? content : { ...c, entries: inside }
+  }
   if (Array.isArray(c.entries) && c.entries.length) {
     const keep = c.entries.filter((e: any) => !isLeftOut(e, chosen))
-    return keep.length ? { ...c, entries: keep } : null
+    return keep.length === c.entries.length ? content : keep.length ? { ...c, entries: keep } : null
   }
   return content
 }
@@ -46,7 +54,8 @@ export function withoutTaggedRows<T extends { content?: any; tags?: string[] }>(
   const kept: T[] = []
   for (const row of rows) {
     // Some pages save the tags on the row instead of inside the entry. A row holding several entries only
-    // remembers the LAST one's tags, so there the row's tags can't speak for the others.
+    // remembers the LAST one's tags, so there the row's tags can't speak for the others. An entry with its own
+    // list, even an empty one, speaks for itself: the row may still hold the tags of a neighbour that was deleted.
     const entries = unpackTrackerEntries(row.content)
     if (entries.length <= 1 && !Array.isArray(entries[0]?.tags) && isLeftOut(row, chosen)) continue
     const content = withoutTags(row.content, chosen)
