@@ -28,6 +28,7 @@ import React, { useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import LongWords from '@/components/long-words';
 import {
   Calendar,
   Heart,
@@ -278,9 +279,7 @@ export default function MedicalTimeline({ events, onEditEvent, onViewProvider }:
                             </div>
 
                             {event.description && (
-                              <p className="text-sm text-muted-foreground mb-2">
-                                {event.description}
-                              </p>
+                              <LongWords text={event.description} about={event.title} className="text-sm text-muted-foreground mb-2" />
                             )}
 
                             {event.notes && (

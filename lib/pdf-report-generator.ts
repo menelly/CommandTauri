@@ -36,6 +36,7 @@ import {
 import { dosesByName, parseAdherence, summarizeAdherence, type AdherenceRecord } from '@/lib/medications/adherence'
 import { formatDateForStorage } from '@/lib/utils/local-day'
 import { labRows, type LabInput } from '@/lib/services/lab-table'
+import { secondReads } from '@/lib/services/mcp-records'
 // Seizure episode-type canon (single source of truth) so the report collapses
 // the slug ("focal-aware") and the legacy human label ("Focal Aware (Simple
 // Partial)") into ONE row instead of fragmenting — a case mergeVariants can't
@@ -354,6 +355,8 @@ interface ReportData {
   labHistory?: LabInput[]
   journalEntries?: any[]
   timelineEvents?: any[]
+  /** 🐙 What the person and their AI think a result or event means. Only when they switched it on. */
+  includeSecondReads?: boolean
   includePatterns?: boolean
   /** Latest Patterns-page analysis snapshot (db.pattern_snapshots), passed by the
    *  caller. When present, the PDF renders THESE engine results — the exact
@@ -521,6 +524,23 @@ class PDFWriter {
     const lines = this.doc.splitTextToSize(text, this.contentWidth - 20)
     this.doc.text(lines, this.marginLeft + 15, this.y)
     this.y += lines.length * 11 + 3 // 9pt line height (was 4.5 â†’ wrapped findings overlapped the next block)
+  }
+
+  /** Words of any length, line by line, so a long report runs onto the next page instead of off this one. */
+  prose(text: string) {
+    for (const paragraph of asciiGlyphs(text).split(/\n+/)) {
+      this.doc.setFontSize(9)
+      this.doc.setFont('helvetica', 'normal')
+      for (const line of this.doc.splitTextToSize(paragraph, this.contentWidth - 30) as string[]) {
+        this.checkPage(12)
+        this.doc.setFontSize(9)
+        this.doc.setTextColor(COLORS.finding)
+        this.doc.setFont('helvetica', 'normal')
+        this.doc.text(line, this.marginLeft + 25, this.y)
+        this.y += 11
+      }
+    }
+    this.y += 3
   }
 
   note(text: string) {
@@ -2806,7 +2826,7 @@ export function generateMedicalReport(data: ReportData): Blob {
     const flush = (rows: typeof everyLab) => w.table(['Test', 'Result', 'Range', 'Where it sits', 'Earlier draws'], rows.map(r => [
       r.name, `${formatLabValue(r.result)} (${r.date})${r.result.flag ? ` [${r.result.flag}]` : ''}`,
       normalizeUnits(r.result.reference_text || ([r.result.reference_low, r.result.reference_high].every(v => v != null) ? `${r.result.reference_low} to ${r.result.reference_high}` : '')),
-      r.where, r.earlier,
+      r.where, [r.own, r.earlier].filter(Boolean).join(' '),
     ]), [115, 100, 80, 87, 150])
     let bucket: typeof everyLab = []
     for (const r of everyLab) {
@@ -2887,11 +2907,26 @@ export function generateMedicalReport(data: ReportData): Blob {
         // report scannable. Long descriptions truncate with an ellipsis.
         if (ev.description && typeof ev.description === 'string') {
           const cleaned = collapseDoubledUnits(ev.description)
+          // A scan's conclusion comes last, so cutting one short would cut off the answer.
+          if (ev.tags?.includes?.('imaging')) { w.prose(cleaned); continue }
           const desc = cleaned.length > 200
             ? cleaned.slice(0, 197).trim() + '…'
             : cleaned
           w.finding(`    ${desc}`)
         }
+      }
+    }
+  }
+
+  // === 🐙 SECOND READS (why: components/second-read.tsx) ===
+  if (data.includeSecondReads) {
+    const items = secondReads(labResults, timelineEvents)
+    if (items.length) {
+      w.sectionHeader(isDoctor ? "The Patient's Own Read, and Their AI's" : 'What We Think It Means')
+      w.note("These are not findings from a lab, a radiologist or a clinician. They are the patient's view, and an AI's, each labelled. The reports' own words and numbers are unchanged, and appear above.")
+      for (const item of items) {
+        w.subSection(item.about)
+        for (const line of item.lines) w.prose(line)
       }
     }
   }

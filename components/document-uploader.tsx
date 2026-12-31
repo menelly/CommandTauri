@@ -43,6 +43,7 @@ import { CATEGORIES, SUBCATEGORIES, formatDateForStorage } from '@/lib/database/
 // and the user checks every one before it saves. For freeform notes: add by
 // hand, or have your own AI (Claude/Codex) add them through the Chaos Command MCP.
 import { extractLabResults, extractLabResultsSmart, labResultsToEvents, extractCollectionDate } from '@/lib/services/lab-parser';
+import { parsePastedLabs } from '@/lib/services/lab-paste';
 import { correctLabValue } from '@/lib/services/lab-correction';
 import { extractDocFromBase64 } from '@/lib/services/text-extractor';
 
@@ -287,6 +288,8 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
   // Per-file date override for lab batches. Defaults to today on first
   // upload; user can change before clicking Save Approved. Maps filename
   // -> ISO date string (YYYY-MM-DD).
+  /** Lines of a pasted table that weren't a result. Shown, so nothing goes missing quietly. */
+  const [pasteUnread, setPasteUnread] = useState<string[]>([]);
   const [labFileDates, setLabFileDates] = useState<Record<string, string>>({});
   const [extractedProviders, setExtractedProviders] = useState<any[]>([]);
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
@@ -505,9 +508,9 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
           throw new Error(
             'This PDF has no readable text — it looks like a scan or photo saved as a PDF, ' +
             'so there is nothing for the parser to read (found ' + meaningful + ' characters). ' +
-            'Things that work: re-download it from the portal as a text PDF if that option ' +
-            'exists, add the values by hand from Add to Timeline, or ask your own AI (Claude/Codex, ' +
-            'via AI Access in Settings) to read it and add the entries for you.'
+            'Things that work: copy the table off the portal page and use the Paste button here, ' +
+            're-download it as a text PDF if that option exists, add the values by hand from Add to Timeline, ' +
+            'or ask your own AI (via AI Access in Settings) to read it and add the results for you.'
           );
         }
       } catch (pdfErr) {
@@ -734,6 +737,7 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
       setAllParsedLabs([]);
       setLabFileDates({});
       setShowPreview(false);
+      setPasteUnread([]);
       setSanityWarning(null);
 
       console.log(`🎉 Successfully processed ${allParsedEvents.length} events + ${allParsedLabs.filter(l => l._included).length} labs and auto-created ${providersToCreate.size} providers!`);
@@ -990,7 +994,12 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
   const parseTextWithBackend = async (text: string): Promise<{ events: ParsedMedicalEvent[]; labCount: number }> => {
     try {
       // Respect mode: medical uploader skips the lab parser.
-      const labResults = mode === 'medical' ? [] : extractLabResults(text);
+      // 📋 A table, one test per line, is read first. The page formats (MyChart and friends) take over when they find more.
+      const table = mode === 'medical' ? { labs: [], unread: [] } : parsePastedLabs(text);
+      const pages = mode === 'medical' ? [] : extractLabResults(text);
+      const useTable = table.labs.length > 0 && table.labs.length >= pages.length;
+      const labResults = useTable ? table.labs : pages;
+      setPasteUnread(useTable ? table.unread : []);
       if (onLabsExtracted && labResults.length > 0) {
         // 📅 the day the blood was drawn, when the pasted text says so
         const drawn = extractCollectionDate(text) || undefined;
@@ -1054,6 +1063,9 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
       // Lab parser first (numbers it can anchor), then the line splitter.
       const parsed = await parseTextWithBackend(pastedText);
       let events = parsed.events;
+      if (mode === 'lab' && parsed.labCount === 0) {
+        throw new Error("We couldn't find any lab results in that. One test per line works best: name, result, unit, range. Your text is still here.");
+      }
 
       // A pasted lab page is a lab page. Splitting it as history too put lines like "Normal range: 12 - 16"
       // on the timeline as medical events, one per line. (The review screen says how to bring in the rest.)
@@ -1261,38 +1273,33 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
                   Choose Files
                 </Button>
 
-                {/* 📋 PASTE TEXT — Google Keep / notes apps / MyChart. A deterministic
-                    line splitter turns a pasted list into reviewable entries; lab-only
-                    mode is PDF-geometry (pasted text has no column positions), so paste is
-                    hidden there to avoid offering extraction it won't perform. */}
+                {/* 📋 PASTE: notes become entries to review; a lab table becomes results to review (lab-paste.ts). */}
                 <Dialog open={showPasteModal} onOpenChange={(open) => {
                   setShowPasteModal(open);
                   if (!open) {
                     setParseError(null);
                   }
                 }}>
-                  {mode !== 'lab' && (
                     <DialogTrigger asChild>
                       <Button variant="outline" className="gap-2">
                         <ClipboardPaste className="h-4 w-4" />
-                        Paste Text
+                        {mode === 'lab' ? 'Paste a Table' : 'Paste Text or a Lab Table'}
                       </Button>
                     </DialogTrigger>
-                  )}
                   <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
                     <DialogHeader>
                       <DialogTitle className="flex items-center gap-2">
                         <ClipboardPaste className="h-5 w-5 text-primary" />
-                        Paste Medical Notes
+                        {mode === 'lab' ? 'Paste Lab Results' : 'Paste Medical Notes'}
                       </DialogTitle>
                       <DialogDescription>
-                        Paste from Google Keep, a notes app, an email, or MyChart. The parser pulls out medical events, flags dismissed findings, and notes providers — then shows you everything for review before anything is saved.
+                        {mode === 'lab' ? 'Copy the results table off the page, out of a spreadsheet, or from an AI that read the picture for you. One test per line. Nothing is saved until you have looked at it.' : <>Paste from Google Keep, a notes app, an email, or MyChart. The parser pulls out medical events, flags dismissed findings, and notes providers — then shows you everything for review before anything is saved.</>}
                       </DialogDescription>
                     </DialogHeader>
 
                     <div className="space-y-4 mt-4">
                       {/* 🎨 QUICK TEMPLATES */}
-                      <div className="space-y-2">
+                      <div className={mode === 'lab' ? 'hidden' : 'space-y-2'}>
                         <Label className="text-sm font-medium">Quick Templates (click to use)</Label>
                         <div className="grid grid-cols-2 gap-2">
                           {pasteTemplates.map((template, idx) => (
@@ -1310,7 +1317,7 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <Label htmlFor="pasteText">Your notes</Label>
+                          <Label htmlFor="pasteText">{mode === 'lab' ? 'Your results' : 'Your notes'}</Label>
                           <span className={`text-xs ${pastedText.length > 10000 ? 'text-warning' : 'text-muted-foreground'}`}>
                             {pastedText.length.toLocaleString()} characters
                             {pastedText.length > 0 && ` • ~${Math.ceil(pastedText.split(/\s+/).filter(w => w).length / 200)} min read`}
@@ -1320,7 +1327,7 @@ export default function DocumentUploader({ onEventsExtracted, onLabsExtracted, m
                           id="pasteText"
                           value={pastedText}
                           onChange={(e) => setPastedText(e.target.value)}
-                          placeholder={`Paste your medical notes here...
+                          placeholder={mode === 'lab' ? 'Test\tResult\tUnits\tRange\nHemoglobin\t13.1\tg/dL\t12.0-16.0\n\nor just: Hemoglobin 13.1 g/dL 12.0-16.0' : `Paste your medical notes here...
 
 Example formats that work great:
 • Diagnosed with Type 2 Diabetes - January 15, 2024
@@ -1345,7 +1352,7 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
                         </div>
                       )}
 
-                      <div className="bg-[var(--surface-2)] border border-[var(--border-soft)] rounded-lg p-3">
+                      <div className={`bg-[var(--surface-2)] border border-[var(--border-soft)] rounded-lg p-3 ${mode === 'lab' ? 'hidden' : ''}`}>
                         <div className="flex items-center gap-2 text-[var(--text-main)] text-sm font-medium mb-1">
                           <Sparkles className="h-4 w-4" />
                           What the parser looks for
@@ -1402,7 +1409,7 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
               </div>
               
               <p className="text-xs text-[var(--text-muted)] mt-3">
-                Supports: PDF, Images (JPG, PNG), Text files • Max 50MB per file
+                Reads PDF and text files, up to 50MB each. Photos and scans have no words in them to read.
               </p>
             </div>
           </div>
@@ -1906,6 +1913,12 @@ Or just paste your whole Google Keep note - we'll figure it out!`}
               </div>
             ))}
 
+            {pasteUnread.length > 0 && (
+              <div role="status" className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-2)] p-3 text-sm text-[var(--text-main)]">
+                <p className="font-medium">We couldn&apos;t read {pasteUnread.length === 1 ? 'this line' : `these ${pasteUnread.length} lines`} as a result, so {pasteUnread.length === 1 ? "it isn't" : "they aren't"} below:</p>
+                <ul className="mt-1 list-disc pl-5 break-words">{pasteUnread.slice(0, 20).map((l, i) => <li key={i}>{l}</li>)}</ul>
+              </div>
+            )}
             {/* 🧪 LAB RESULTS REVIEW (auto mode only) */}
             {allParsedLabs.length > 0 && (
               <div className="border-t border-[var(--border-soft)] pt-4 mt-4 space-y-3">

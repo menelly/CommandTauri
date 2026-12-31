@@ -447,6 +447,7 @@ fn handle_rpc(msg: &Value, state: &Arc<McpState>) -> Option<Value> {
                 "serverInfo": {"name": "chaos-command", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": "Chaos Command is the user's personal health tracker. These tools read and add to THEIR medical logs, \
 on their own computer, only while the app is open and unlocked. Call chaos_today first so dates are right in the user's timezone. \
+The user can ask you to add lab reports, medical history and imaging reports too: chaos_list_trackers has a field guide for each. \
 Before adding to a tracker, read a recent day of it with chaos_read_entries and copy the shape of an existing entry. \
 Every entry you add shows the user a notice in the app and is marked as added by an AI. To fix or fill in an existing tracker entry (e.g. a level that was left blank), use chaos_update_entry with the entry's id; every edit shows the user a notice, is marked as AI-edited, and keeps the old values. There is no delete."
             }))
@@ -511,13 +512,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "chaos_add_entry",
-            "description": "Add ONE entry to a tracker's list for a day. Read a recent day of that tracker first and mirror an existing entry's fields, and check field_guides in chaos_list_trackers for fields no older entry has yet. Only record what the user told you; leave the rest out. Number fields the app always fills in (e.g. painIntensity) must be sent as numbers, or as null if the user didn't give one; never guess a number. An entry missing one is refused, with a message naming it. The app gives it an id, timestamps it, marks it as added by an AI, and shows the user a notice.",
+            "description": "Add lab reports, medical history or imaging reports (category 'user', subcategory 'lab-results', 'medical-events' or 'imaging': their field_guides in chaos_list_trackers show the shape; copy what the report says exactly, and put what YOU think it means in ai_read, which may disagree with the report), or add ONE entry to a tracker's list for a day. For a tracker: read a recent day of that tracker first and mirror an existing entry's fields, and check field_guides in chaos_list_trackers for fields no older entry has yet. Only record what the user told you; leave the rest out. Number fields the app always fills in (e.g. painIntensity) must be sent as numbers, or as null if the user didn't give one; never guess a number. An entry missing one is refused, with a message naming it. The app gives it an id, timestamps it, marks it as added by an AI, and shows the user a notice.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "date": {"type": "string", "description": "YYYY-MM-DD, the day the entry belongs to"},
                     "subcategory": {"type": "string", "description": "The tracker, e.g. 'bathroom'"},
-                    "category": {"type": "string", "description": "Defaults to 'tracker'"},
+                    "category": {"type": "string", "description": "Defaults to 'tracker'. Use 'user' for lab-results, medical-events and imaging"},
                     "entry": {"type": "object", "description": "The entry's fields, shaped like the tracker's existing entries"}
                 },
                 "required": ["date", "subcategory", "entry"],
@@ -526,13 +527,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "chaos_update_entry",
-            "description": "Change fields of ONE existing tracker entry, found by its id (read the day with chaos_read_entries first and copy the id exactly). Only the fields you send change; send null to mark a number as not recorded. Number fields the app always fills in must be numbers or null; never guess a number. You can't change id, date, createdAt or source (an entry can't be moved to another day), and the safety plan can't be edited. The app marks the entry as AI-edited, keeps the old value of every changed field on the entry, and shows the user a notice. There is no delete.",
+            "description": "Change fields of ONE existing tracker entry, lab report or timeline event, found by its id (read the day with chaos_read_entries first and copy the id exactly). Only the fields you send change; send null to mark a number as not recorded. Number fields the app always fills in must be numbers or null; never guess a number. You can't change id, date, createdAt or source (an entry can't be moved to another day), and the safety plan can't be edited. The app marks the entry as AI-edited, keeps the old value of every changed field on the entry, and shows the user a notice. There is no delete.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "date": {"type": "string", "description": "YYYY-MM-DD, the day the entry is stored under"},
                     "subcategory": {"type": "string", "description": "The tracker, e.g. 'head-pain'"},
-                    "category": {"type": "string", "description": "Must be 'tracker' (the default)"},
+                    "category": {"type": "string", "description": "'tracker' (the default), or 'user' for lab-results, medical-events and imaging"},
                     "id": {"type": "string", "description": "The entry's id, exactly as chaos_read_entries shows it"},
                     "changes": {"type": "object", "description": "Field: new value, e.g. {\"painIntensity\": 6}. Only these fields change."}
                 },

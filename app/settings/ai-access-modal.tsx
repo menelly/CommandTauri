@@ -145,7 +145,7 @@ export function AiAccessModal({ isOpen, onClose }: AiAccessModalProps) {
   const LEVELS: { value: McpAccessLevel; label: string; hint: string }[] = [
     { value: "off", label: "Off", hint: "Nothing can connect." },
     { value: "read", label: "Read only", hint: "Your AI can look, but can't add or change anything." },
-    { value: "readwrite", label: "Read & write", hint: "Your AI can look, add entries, and fix entries in your trackers — including your medication list. Never delete." },
+    { value: "readwrite", label: "Read & write", hint: "Your AI can look, add entries, and fix them: your trackers, your medication list, lab reports, medical history and imaging reports. Never delete." },
   ]
 
   return (

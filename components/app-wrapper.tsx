@@ -319,6 +319,8 @@ function AppContent({ children }: AppWrapperProps) {
               onClick={() => {
                 void undo().then(() => {
                   toast({ title: '↩️ Undone', description: 'Reverted the AI change.' })
+                }, (err: unknown) => {
+                  toast({ title: 'Not undone', description: err instanceof Error ? err.message : String(err), variant: 'destructive' })
                 })
               }}
             >

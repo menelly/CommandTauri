@@ -12,7 +12,7 @@
  * "Your ferritin has been 7, 8, 9 for six weeks. This is not 'fine'."
  */
 "use client";
-import { useState, useEffect, useCallback } from "react"
+import { Fragment, useState, useEffect, useCallback } from "react"
 import AppCanvas from "@/components/app-canvas"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CardTitleButton } from '@/components/ui/pressable'
@@ -30,6 +30,10 @@ import {
 } from "lucide-react"
 
 import Link from "next/link";
+import SecondRead from '@/components/second-read'
+import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
+import { againstOwn, flattenReports, looksMisread } from '@/lib/services/lab-table'
+import type { AiRead } from '@/lib/services/mcp-records'
 import { confirmAsync } from "@/components/ui/confirm-host"
 
 interface LabResult {
@@ -45,6 +49,11 @@ interface LabResult {
   context: string
   confidence: number
   date?: string  // Per-test date override (for multi-date reports)
+  /** What the person thinks, and what their AI thinks. Never part of what the report says. */
+  myRead?: string
+  aiReads?: AiRead[]
+  /** The report's own flag, when it isn't what the numbers say. */
+  printed_flag?: string
 }
 
 interface TimelineEntry {
@@ -60,12 +69,21 @@ interface LabReport {
   filename: string
   results: LabResult[]
   addedDate: string
+  labName?: string
+  /** The person compared it with the original, so stop asking. */
+  checkedAgainstOriginal?: boolean
+  source?: string
+  aiEdited?: boolean
+  myRead?: string
+  aiReads?: AiRead[]
   /** Tracks promotions to /timeline so the user can see "already added"
    *  and we don't accidentally encourage duplicate clicks. Verified at
    *  load time against actual timeline records — stale entries (event
    *  was deleted from /timeline manually) get stripped. */
   addedToTimelineEntries?: TimelineEntry[]
 }
+
+const worthALook = (r: LabResult) => Boolean(r.aiReads?.some(a => a.worthAttention))
 
 export default function LabResultsPage() {
   const { saveData, getAllCategoryData, deleteData } = useDailyData()
@@ -87,6 +105,7 @@ export default function LabResultsPage() {
     try {
       const records = await getAllCategoryData(CATEGORIES.USER)
       const labRecords = records
+        ?.filter((r: any) => !r.metadata?.deleted_at)
         ?.filter((r: any) => r.subcategory === 'lab-results' || r.subcategory.startsWith('lab-results-'))
         ?.map((r: any) => {
           const report = typeof r.content === 'string' ? JSON.parse(r.content) : r.content
@@ -118,6 +137,33 @@ export default function LabResultsPage() {
   }, [getAllCategoryData])
 
   useEffect(() => { loadReports() }, [loadReports])
+
+  // 🔌 Your AI added or fixed something through AI Access: show it, and never save an old copy over it.
+  useEffect(() => {
+    const onAiWrite = () => { void loadReports() }
+    window.addEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+    return () => window.removeEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+  }, [loadReports])
+
+  /** The person's own read, on the whole report or on one test in it. Throws if it didn't save. */
+  const saveMyRead = async (report: LabReport, text: string, idx?: number) => {
+    const mine = { myRead: text || undefined }
+    const updated = idx === undefined ? { ...report, ...mine } : { ...report, results: report.results.map((r, i) => (i === idx ? { ...r, ...mine } : r)) }
+    await saveData(report.date, CATEGORIES.USER, (report as any)._subcategory || `lab-results-${report.id}`, JSON.stringify(updated))
+    await loadReports()
+  }
+  const everyResult = flattenReports(reports)
+  const needsALook = (report: LabReport) => !report.checkedAgainstOriginal && looksMisread(report)
+  const misread = reports.filter(needsALook)
+  const sayItsRight = async (report: LabReport) => {
+    try {
+      await saveData(report.date, CATEGORIES.USER, (report as any)._subcategory || `lab-results-${report.id}`, JSON.stringify({ ...report, checkedAgainstOriginal: true }))
+      await loadReports()
+    } catch (e) {
+      console.error('Failed to save:', e)
+      alert("That didn't save. Please try again.")
+    }
+  }
 
   // Delete a lab report
   const handleDeleteReport = async (report: LabReport) => {
@@ -386,6 +432,16 @@ export default function LabResultsPage() {
           </CardContent>
         </Card>
 
+        {misread.length > 0 && (
+          <Card role="status" className="mb-6 border-[var(--border-soft)] bg-[var(--bg-card)]">
+            <CardContent className="pt-6 space-y-1 text-sm text-[var(--text-main)]">
+              <p className="font-medium">⚠️ {misread.length === 1 ? 'One saved report needs' : `${misread.length} saved reports need`} a look.</p>
+              <p>An older version of Command misread some lab PDFs and saved the normal range as if it were your result. Please compare {misread.length === 1 ? 'this one' : 'these'} with the original:</p>
+              <ul className="list-disc pl-5 break-words">{misread.map(r => <li key={r.id}>{r.filename}, {r.date}</li>)}</ul>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Search & Filter */}
         {reports.length > 0 && (
           <div className="flex gap-3 mb-4">
@@ -494,6 +550,10 @@ export default function LabResultsPage() {
                               </>
                             )}
                             <span>{report.results.length} tests</span>
+                            {needsALook(report) && <span>⚠️ please check</span>}
+                            {report.source === 'ai-mcp' && <span>🤖 added by AI</span>}
+                            {report.aiEdited && report.source !== 'ai-mcp' && <span>🤖 changed by AI</span>}
+                            {report.results.some(worthALook) && <span>👀 {report.results.filter(worthALook).length} your AI thinks worth a look</span>}
                           </div>
                         </div>
                       </div>
@@ -505,7 +565,7 @@ export default function LabResultsPage() {
                         )}
                         {abnormalCount === 0 && (
                           <Badge className="bg-success/10 text-success text-xs">
-                            Normal
+                            nothing flagged
                           </Badge>
                         )}
                         {(report.addedToTimelineEntries?.length ?? 0) > 0 ? (
@@ -565,6 +625,13 @@ export default function LabResultsPage() {
 
                     {isExpanded && (
                       <div className="mt-4 pt-4 border-t border-[var(--border-soft)]">
+                        {needsALook(report) && (
+                          <div className="mb-3 space-y-2 rounded-lg border border-[var(--border-soft)] bg-[var(--surface-2)] p-3 text-sm text-[var(--text-main)]">
+                            <p className="font-medium">⚠️ Please check this one against the original.</p>
+                            <p>It looks like an older version of Command read the normal range, or a piece of it, instead of your results. If the numbers are wrong, delete this report and import it again: that&apos;s fixed now.</p>
+                            <Button size="sm" variant="outline" className="h-auto whitespace-normal" onClick={() => sayItsRight(report)}>I checked, it&apos;s right</Button>
+                          </div>
+                        )}
                         <div className="overflow-x-auto">
                           <table className="w-full text-sm min-w-[680px]">
                             <thead>
@@ -581,8 +648,11 @@ export default function LabResultsPage() {
                             </thead>
                             <tbody>
                               {report.results
-                                .filter(r => !filterAbnormal || r.is_abnormal)
-                                .map((result, idx) => {
+                                // the place in the REPORT travels along: with the filter on, "delete" used to take the wrong test
+                                .map((result, idx) => ({ result, idx }))
+                                .filter(({ result: r }) => !filterAbnormal || r.is_abnormal || worthALook(r))
+                                .map(({ result, idx }) => {
+                                  const againstMine = againstOwn({ ...result, date: result.date || report.date, lab: report.labName }, everyResult)
                                   const trend = getTrend(result.test_name)
                                   const isEditing = editingTest?.reportId === report.id && editingTest?.idx === idx
 
@@ -666,14 +736,15 @@ export default function LabResultsPage() {
                                   }
 
                                   return (
+                                    <Fragment key={idx}>
                                     <tr
-                                      key={idx}
                                       className={`border-t border-[var(--border-soft)] whitespace-nowrap ${
                                         result.is_abnormal ? 'bg-destructive/10' : ''
                                       }`}
                                     >
                                       <td className="py-2 pr-2 font-medium text-[var(--text-main)]">
                                         {result.test_name}
+                                        {worthALook(result) && <span role="img" aria-label="your AI thinks this is worth a look"> 👀</span>}
                                       </td>
                                       <td className={`py-2 pr-2 ${
                                         result.is_abnormal ? 'font-bold text-destructive' : 'text-[var(--text-main)]'
@@ -694,13 +765,14 @@ export default function LabResultsPage() {
                                           <Badge className={
                                             result.flag.includes('H') || result.flag === 'HIGH' || result.flag === 'CRITICAL'
                                               ? 'bg-destructive/10 text-destructive'
-                                              : result.flag.includes('L') || result.flag === 'LOW'
+                                              : /^(L|LL|LOW)$/i.test(result.flag)
                                                 ? 'bg-info/10 text-info'
                                                 : 'bg-warning/10 text-warning'
                                           }>
                                             {result.flag}
                                           </Badge>
                                         )}
+                                        {result.printed_flag && <span className="block text-xs text-[var(--text-muted)]">report says: {result.printed_flag}</span>}
                                       </td>
                                       <td className="py-2 pr-2">
                                         {trend.values.length >= 2 && (
@@ -727,11 +799,24 @@ export default function LabResultsPage() {
                                         </div>
                                       </td>
                                     </tr>
+                                    {(againstMine || result.myRead || result.aiReads?.length) ? (
+                                      <tr><td colSpan={8} className="pb-3 pr-2 whitespace-normal">
+                                        {/* as wide as the screen, not the table, and it stays put when the table scrolls sideways */}
+                                        <div className="sticky left-0 w-[min(42rem,calc(100vw-6.5rem))]">
+                                          {againstMine && <p className="text-xs text-[var(--text-muted)]">📈 Next to your own results: {againstMine}</p>}
+                                          {(result.myRead || result.aiReads?.length) && (
+                                            <SecondRead about={result.test_name} myRead={result.myRead} aiReads={result.aiReads} onSaveMine={text => saveMyRead(report, text, idx)} />
+                                          )}
+                                        </div>
+                                      </td></tr>
+                                    ) : null}
+                                    </Fragment>
                                   )
                                 })}
                             </tbody>
                           </table>
                         </div>
+                        <SecondRead about="this report" myRead={report.myRead} aiReads={report.aiReads} onSaveMine={text => saveMyRead(report, text)} />
                       </div>
                     )}
                   </CardContent>

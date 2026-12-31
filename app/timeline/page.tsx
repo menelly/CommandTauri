@@ -58,6 +58,10 @@ import {
 
 import MedicalTimeline from '@/components/medical-timeline';
 import TagInput from '@/components/tag-input';
+import LongWords from '@/components/long-words';
+import SecondRead from '@/components/second-read';
+import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge';
+import type { AiRead } from '@/lib/services/mcp-records';
 
 import Link from "next/link";
 
@@ -81,6 +85,10 @@ interface MedicalEvent {
   relatedEvents?: string[]; // IDs of related events
   documents?: string[]; // Attached files
   notes?: string;
+  /** What the person thinks, and what their AI thinks. Never part of the record's own words. */
+  myRead?: string;
+  aiReads?: AiRead[];
+  source?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -262,6 +270,28 @@ export default function TimelinePage() {
     loadData();
   }, [loadData]);
 
+  // 🔌 Your AI added or fixed something through AI Access: show it, and never save an old copy over it.
+  useEffect(() => {
+    const onAiWrite = () => { void loadData() }
+    window.addEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+    return () => window.removeEventListener(MCP_DATA_CHANGED_EVENT, onAiWrite)
+  }, [loadData])
+
+  const clearOtherCopies = async (subcategory: string, savedUnder: string) => {
+    const copies = await db.daily_data.where('subcategory').equals(subcategory)
+      .filter((r: any) => r.category === CATEGORIES.USER && r.date !== savedUnder).toArray();
+    for (const r of copies) if (r.id !== undefined) await db.daily_data.delete(r.id);
+  };
+
+  /** The person's own read of one event. Throws if it didn't save. */
+  const saveMyRead = async (event: MedicalEvent, text: string) => {
+    const updated = { ...event, myRead: text || undefined, updatedAt: new Date().toISOString() };
+    const day = formatDateForStorage(storedDay(event.date)), subcategory = `${SUBCATEGORIES.MEDICAL_EVENTS}-${event.id}`;
+    await saveData(day, CATEGORIES.USER, subcategory, JSON.stringify(updated));
+    await clearOtherCopies(subcategory, day);
+    setMedicalEvents(prev => prev.map(e => (e.id === event.id ? updated : e)));
+  };
+
   // Handle form input changes
   const handleInputChange = (field: string, value: any) => {
     setFormData(prev => ({
@@ -289,6 +319,7 @@ export default function TimelinePage() {
 
     const now = new Date().toISOString();
     const newEvent: MedicalEvent = {
+      ...editingEvent, // whatever this form has no box for (your AI's read, related events) stays on the event
       id: editingEvent?.id || `medical-${Date.now()}`,
       type: formData.type as MedicalEvent['type'],
       title: formData.title,
@@ -324,9 +355,7 @@ export default function TimelinePage() {
       // is safely saved by now, so clear any copy of this same event left under another day.
       if (editingEvent) {
         const savedUnder = formatDateForStorage(storedDay(newEvent.date));
-        const copies = await db.daily_data.where('subcategory').equals(subcategory)
-          .filter((r: any) => r.category === CATEGORIES.USER && r.date !== savedUnder).toArray();
-        for (const r of copies) if (r.id !== undefined) await db.daily_data.delete(r.id);
+        await clearOtherCopies(subcategory, savedUnder);
       }
 
       if (editingEvent) {
@@ -514,6 +543,9 @@ export default function TimelinePage() {
       return;
     }
 
+    // a "<" in somebody's report is a less-than sign, not the start of a web page
+    const words = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
     const getTypeLabel = (type: string) => {
       const labels: Record<string, string> = {
         'diagnosis': 'Diagnosis',
@@ -643,22 +675,22 @@ export default function TimelinePage() {
             <div class="event-header">
               <div>
                 <span class="badge badge-type">${getTypeLabel(event.type)}</span>
-                <span class="event-title">${event.title}</span>
+                <span class="event-title">${words(event.title)}</span>
               </div>
               <span class="badge badge-${event.status}">${getStatusLabel(event.status)}</span>
             </div>
             <div class="event-meta">
               ${storedDay(event.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
               ${event.endDate ? ` - ${storedDay(event.endDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}` : ''}
-              ${event.provider ? ` • ${event.provider}` : ''}
-              ${event.location ? ` • ${event.location}` : ''}
+              ${event.provider ? ` • ${words(event.provider)}` : ''}
+              ${event.location ? ` • ${words(event.location)}` : ''}
               ${event.severity ? ` • Severity: ${event.severity}` : ''}
             </div>
-            ${event.description ? `<div class="description">${event.description}</div>` : ''}
-            ${event.notes ? `<div class="notes">Notes: ${event.notes}</div>` : ''}
+            ${event.description ? `<div class="description" style="white-space: pre-wrap">${words(event.description)}</div>` : ''}
+            ${event.notes ? `<div class="notes">Notes: ${words(event.notes)}</div>` : ''}
             ${event.tags && event.tags.length > 0 ? `
               <div class="tags">
-                ${event.tags.map(tag => `<span class="tag">${tag}</span>`).join('')}
+                ${event.tags.map(tag => `<span class="tag">${words(tag)}</span>`).join('')}
               </div>
             ` : ''}
           </div>
@@ -715,7 +747,7 @@ export default function TimelinePage() {
         <div className="mb-4">
           <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
             <DialogTrigger asChild>
-              <Button className="w-full sm:w-auto h-12 px-8 text-base font-semibold gap-2">
+              <Button className="w-full sm:w-auto h-auto min-h-12 whitespace-normal py-2 px-4 sm:px-8 text-base font-semibold gap-2">
                 <Plus className="h-5 w-5" />
                 Add Medical Event
               </Button>
@@ -922,7 +954,7 @@ export default function TimelinePage() {
 
         {/* Controls — search/filter, compact */}
         <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant={viewMode === 'list' ? 'default' : 'outline'}
               aria-pressed={viewMode === 'list'}
@@ -943,12 +975,12 @@ export default function TimelinePage() {
             </Button>
           </div>
 
-          <div className="flex gap-2 flex-1">
+          <div className="flex flex-wrap gap-2 flex-1">
             <Input aria-label="Search events"
               placeholder="Search events..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="flex-1"
+              className="flex-1 min-w-[8rem]"
             />
             <Select value={filterType} onValueChange={setFilterType}>
               <SelectTrigger aria-label="Filter by type" className="w-32 sm:w-40">
@@ -1055,8 +1087,9 @@ export default function TimelinePage() {
                         Dismissed Finding - Important to Track
                       </div>
                     )}
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-start gap-3 flex-1">
+                    {/* the buttons drop below the words when there isn't room for both */}
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-start gap-3 flex-1 min-w-[min(13rem,100%)]">
                         <div className={`p-2 rounded-lg ${
                           event.type === 'dismissed_findings'
                             ? 'bg-muted text-muted-foreground'
@@ -1064,7 +1097,7 @@ export default function TimelinePage() {
                         }`}>
                           {getEventIcon(event.type)}
                         </div>
-                        <div className="flex-1">
+                        <div className="flex-1 min-w-[min(9rem,100%)] break-words">
                           <div className="flex items-center gap-2 mb-2 flex-wrap">
                             <h3 className="font-semibold text-lg">{event.title}</h3>
                             <Badge className={getStatusColor(event.status)}>
@@ -1084,12 +1117,13 @@ export default function TimelinePage() {
                               </Badge>
                             )}
                           </div>
-                          <div className="flex items-center gap-4 text-sm text-muted-foreground mb-2">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground mb-2">
                             <span className="flex items-center gap-1">
                               <Calendar className="h-3 w-3" />
                               {storedDay(event.date).toLocaleDateString()}
                               {event.endDate && ` - ${storedDay(event.endDate).toLocaleDateString()}`}
                             </span>
+                            {(event.source === 'ai-mcp' || event.tags?.includes('added-by-ai')) && <span>🤖 added by AI</span>}
                             {event.provider && (
                               <span className="flex items-center gap-1">
                                 <Stethoscope className="h-3 w-3" />
@@ -1103,12 +1137,6 @@ export default function TimelinePage() {
                               </span>
                             )}
                           </div>
-                          {event.description && (
-                            <p className="text-sm text-muted-foreground mb-2">{event.description}</p>
-                          )}
-                          {event.notes && (
-                            <p className="text-xs text-muted-foreground italic">Notes: {event.notes}</p>
-                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1165,6 +1193,17 @@ export default function TimelinePage() {
                         )}
                       </div>
                     </div>
+                    {/* under the buttons, not beside them: on a phone that column was three words wide */}
+                    {event.description && (
+                      <LongWords text={event.description} about={event.title} className="text-sm text-muted-foreground mt-3 mb-2" />
+                    )}
+                    {event.notes && (
+                      <p className="text-xs text-muted-foreground italic">Notes: {event.notes}</p>
+                    )}
+                    {/* medications come from their own list, so there is no event here to write on */}
+                    {!selectMode && !event.tags?.includes('auto-from-tracker') && (
+                      <SecondRead about={event.title} myRead={event.myRead} aiReads={event.aiReads} onSaveMine={text => saveMyRead(event, text)} />
+                    )}
                   </CardContent>
                 </Card>
               ))

@@ -56,6 +56,8 @@ import {
   drawerLabelFor,
   prepareGeneticVariantsWrite,
 } from '@/lib/services/mcp-genetics'
+import { ownHistoryLines } from '@/lib/services/lab-table'
+import { isRecordKind, prepareRecordEdit, prepareRecords, storedUnder, LABS, IMAGING } from '@/lib/services/mcp-records'
 import { MY_VARIANTS_SUBCATEGORY, FAMILY_VARIANTS_SUBCATEGORY, type GeneticVariantEntry } from '@/lib/genetics/variant-types'
 
 export interface McpRequest {
@@ -269,6 +271,77 @@ export async function answerMcpRequest(
         }
         if (category === 'tracker' && (subcategory === MY_VARIANTS_SUBCATEGORY || subcategory === FAMILY_VARIANTS_SUBCATEGORY)) {
           throw new Error(`Known genetic variants live under category "user", subcategory "${subcategory}". Retry with category: "user", subcategory: "${subcategory}".`)
+        }
+
+        // 🧪🏥🩻 Lab reports, medical history and imaging (what the report says + what the AI thinks: mcp-records.ts)
+        if (category === 'tracker' && isRecordKind('user', subcategory)) {
+          throw new Error(`"${subcategory}" lives under category "user". Retry with category: "user", subcategory: "${subcategory}".`)
+        }
+        if (isRecordKind(category, subcategory)) {
+          const page = storedUnder(subcategory)
+          const existing = (await database.daily_data.where('category').equals('user').toArray())
+            .filter(r => (r.subcategory === page || r.subcategory.startsWith(`${page}-`)) && !isTombstoned(r))
+            .map(r => parseRowEntryContent(r.content))
+            .filter((e): e is Record<string, any> => e !== null)
+          const now = getCurrentTimestamp()
+          const batch = Date.now()
+          let n = 0
+          const prepared = prepareRecords(subcategory, date, entry as Record<string, any>, existing, {
+            now,
+            today: format(new Date(), 'yyyy-MM-dd'),
+            newId: () => `${batch}-${n++}-${Math.random().toString(36).slice(2, 7)}`,
+          })
+          if (prepared.ok === false) throw new Error(`Nothing was added to "${subcategory}". ${prepared.errors.join(' ')}`)
+          const answer = {
+            category: 'user',
+            subcategory: page,
+            added: prepared.added,
+            already_there: prepared.skipped,
+            // 🔎 Not a refusal: it IS saved. These are the places to look at the paper once more.
+            please_check_against_the_report: prepared.pleaseCheck,
+            // 📈 how each one sits against THIS person's own earlier results, whatever the lab's range says
+            against_their_own_history: subcategory === LABS ? ownHistoryLines(prepared.toAdd.map(r => r.content), existing) : undefined,
+          }
+          if (prepared.toAdd.length === 0) return { saved: false, ...answer, message: 'All of it was already there, so nothing new was added.' }
+
+          // 🔒 Last look before writing: same profile, still unlocked?
+          if (!hasSessionKey() || getNamespaceId() !== ns) {
+            throw new Error('Chaos Command locked while saving, so nothing was written. Ask the user to unlock, then read before trying again.')
+          }
+          const rowIds: number[] = []
+          await database.transaction('rw', database.daily_data, async () => {
+            for (const row of prepared.toAdd) {
+              rowIds.push(await database.daily_data.add({
+                date: row.date,
+                category: 'user',
+                subcategory: row.subcategory,
+                content: JSON.stringify(row.content),
+                tags: row.tags,
+                metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
+              }) as number)
+            }
+          })
+          const tellPages = () => {
+            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory: page } }))
+          }
+          // Undo takes back exactly the rows this call added.
+          const undo = async () => {
+            if (!hasSessionKey() || getNamespaceId() !== ns) throw new Error('Locked, or a different profile. Nothing was undone.')
+            const undoNow = getCurrentTimestamp()
+            await database.transaction('rw', database.daily_data, async () => {
+              for (const rowId of rowIds) {
+                const current = await database.daily_data.get(rowId)
+                if (!current || current.metadata?.deleted_at) continue
+                await database.daily_data.update(rowId, {
+                  metadata: { ...current.metadata, created_at: current.metadata?.created_at || now, updated_at: undoNow, deleted_at: undoNow, version: (current.metadata?.version || 1) + 1 },
+                })
+              }
+            })
+            tellPages()
+          }
+          tellPages()
+          onWrite?.({ date, subcategory, action: 'added', summary: prepared.summary, undo })
+          return { saved: true, ...answer, entries: prepared.toAdd.map(r => r.content) }
         }
 
         // 1️⃣ One-row-per-entry trackers (hydration, sleep, movement, sensory, lines-tubes, gu, ent, thyroid, adrenal, postpartum, selfcare, user/missed-work)
@@ -767,7 +840,52 @@ export async function answerMcpRequest(
       const category: string = args.category || 'tracker'
       if (!DATE_RE.test(date || '')) throw new Error('date must be YYYY-MM-DD: the day the entry is stored under.')
       if (!subcategory || typeof subcategory !== 'string') throw new Error('subcategory is required, e.g. "head-pain".')
-      if (category !== 'tracker') throw new Error('Only tracker entries can be edited (category "tracker"). Nothing was changed.')
+      if (category === 'user' && isRecordKind(category, subcategory)) {
+        return serialized(async () => {
+          const page = storedUnder(subcategory)
+          const row = (await database.daily_data.where('category').equals('user').toArray())
+            .find(r => r.subcategory.startsWith(`${page}-`) && !isTombstoned(r) && Boolean(id) && parseRowEntryContent(r.content)?.id === id)
+          const saved = row ? parseRowEntryContent(row.content) : null
+          if (!row || row.id == null || !saved) {
+            throw new Error(`Nothing in "${page}" has the id "${id}". Read it with chaos_read_entries (category "user", subcategory "${page}") and copy the id exactly.`)
+          }
+          if (row.date !== date) throw new Error(`That one is stored under ${row.date}, not ${date}. Nothing was changed.`)
+          const now = getCurrentTimestamp()
+          const edit = prepareRecordEdit(subcategory === IMAGING ? page as typeof subcategory : subcategory, saved, changes, now, format(new Date(), 'yyyy-MM-dd'))
+          if (edit.ok === false) throw new Error(`Nothing was changed. ${edit.errors.join(' ')}`)
+          if (edit.changed.length === 0) return { saved: false, unchanged: true, message: 'It already says that, so nothing changed.' }
+
+          // 🔒 Last look before writing: same profile, still unlocked?
+          if (!hasSessionKey() || getNamespaceId() !== ns) {
+            throw new Error('Chaos Command locked while saving, so nothing was written. Ask the user to unlock, then try again.')
+          }
+          const rowId = row.id
+          const before = { content: row.content, tags: row.tags }
+          const version = (row.metadata?.version || 1) + 1
+          await database.daily_data.update(rowId, {
+            content: typeof row.content === 'string' ? JSON.stringify(edit.updated) : edit.updated,
+            ...(page === LABS || !Array.isArray(edit.updated.tags) ? {} : { tags: edit.updated.tags }),
+            metadata: { ...row.metadata, created_at: row.metadata?.created_at || now, updated_at: now, version },
+          })
+          const tellPages = () => {
+            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(MCP_DATA_CHANGED_EVENT, { detail: { date, category: 'user', subcategory: page } }))
+          }
+          const undo = async () => {
+            if (!hasSessionKey() || getNamespaceId() !== ns) throw new Error('Locked, or a different profile. Nothing was undone.')
+            await database.transaction('rw', database.daily_data, async () => {
+              const current = await database.daily_data.get(rowId)
+              // Somebody touched it since. Putting the old copy back would erase that, so it stays.
+              if (!current || current.metadata?.deleted_at || current.metadata?.updated_at !== now) throw new Error('It has changed since then, so it was left alone.')
+              await database.daily_data.update(rowId, { ...before, metadata: { ...current.metadata, created_at: current.metadata?.created_at || now, updated_at: getCurrentTimestamp(), version: version + 1 } })
+            })
+            tellPages()
+          }
+          tellPages()
+          onWrite?.({ date, subcategory: page, action: 'edited', fields: edit.changed, summary: edit.summary, undo })
+          return { saved: true, date, category: 'user', subcategory: page, changed_fields: edit.changed, please_check_against_the_report: edit.pleaseCheck, entry: edit.updated }
+        })
+      }
+      if (category !== 'tracker') throw new Error('Only trackers (category "tracker"), and lab results, medical events and imaging (category "user"), can be edited. Nothing was changed.')
       if ((NOT_EDITABLE_SUBCATEGORIES as readonly string[]).includes(subcategory)) {
         throw new Error(`"${subcategory}" belongs to the user to edit themselves; an AI can read it but not change it. Nothing was changed.`)
       }

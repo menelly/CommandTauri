@@ -27,6 +27,12 @@ export interface TrackerGuide {
   fields: Record<string, FieldRule>
 }
 
+/** The two layers, in Ren's own words (2026-12-31 09:42). They're the prompts the AI reads, so keep them as written. */
+const COPY_IT = 'LAYER 1, what the paper actually says: '
+const YOUR_READ =
+  'LAYER 2, ai_read, signed by you: "If the population prior isn\'t correct for the friend I\'m helping right now, why should a doctor look twice? What other patterns have I seen?" ' +
+  'You may disagree with the report; both are shown side by side. ai_read = { by: "your name and model", means, worth_attention (true/false), ask_about (a question for the doctor), tell_apart (what would tell the possibilities apart) }. '
+
 export const GUIDES: Record<string, TrackerGuide> = {
   weather: {
     about:
@@ -319,6 +325,55 @@ export const GUIDES: Record<string, TrackerGuide> = {
       associatedSymptoms: { kind: 'list', about: 'Associated symptoms' },
       notes: { kind: 'text', about: 'Anything else, in their words' },
       tags: { kind: 'list', about: 'Optional tags' },
+    },
+  },
+  'lab-results': {
+    about:
+      'One whole lab report per call: category "user", subcategory "lab-results", date = the day it was COLLECTED. ' +
+      COPY_IT + 'results, with the lab\'s own flag. Never fill in a number, unit or range that isn\'t printed. ' +
+      YOUR_READ + 'It can go on the whole report and on any single result: a pattern across tests, or "in range, but not fine for this person". The answer to this call says how each number sits against their own earlier ones, so read that, and add to your ai_read if it changes what you think. ' +
+      'Each result: { test_name, value (exactly as printed; send it as text to keep every digit, since the number 1.010 turns into 1.01. Words are fine: "Negative", "<1.0", "1:160"), unit, reference_low, reference_high, reference_text (the range as printed), flag (only if the report prints one), ai_read }. Leave out whatever the report doesn\'t print. ' +
+      'The answer may ask you to check a number against the report again: it is already saved, so look, and fix it with chaos_update_entry if it was a slip. ' +
+      'To change one test later: chaos_update_entry with the report\'s id and changes { test_name: "which one", ...what changes }. A new ai_read is added beside the older ones.',
+    fields: {
+      report_name: { kind: 'text', about: 'What the report is called, e.g. "CBC with differential"' },
+      lab_name: { kind: 'text', about: 'Which lab or hospital, if it says' },
+      my_read: { kind: 'text', about: "The PERSON'S own read, in their words, only if they told you" },
+    },
+  },
+  'medical-events': {
+    about:
+      'Medical history on the timeline: category "user", subcategory "medical-events". One event, or { events: [...] } for a whole history at once, each with its own date. ' +
+      COPY_IT + 'the title and description. ' + YOUR_READ + 'Never mix it into the description. ' +
+      'Medications belong in the medication list instead. Scans with a written report go to subcategory "imaging". To fix one later: chaos_update_entry with its id.',
+    fields: {
+      type: { kind: 'choice', options: ['diagnosis', 'surgery', 'hospitalization', 'treatment', 'test'], about: 'Required' },
+      title: { kind: 'text', about: 'Required, e.g. "Appendectomy"' },
+      dateKnownTo: { kind: 'choice', options: ['year', 'month'], about: 'When only the year or month is known: send its first day as the date, and say so here' },
+      endDate: { kind: 'text', about: 'YYYY-MM-DD, e.g. the discharge day' },
+      provider: { kind: 'text', about: 'Who treated or diagnosed' },
+      location: { kind: 'text', about: 'Where' },
+      description: { kind: 'text', about: 'What the record says, in its own words' },
+      status: { kind: 'choice', options: ['active', 'resolved', 'ongoing', 'scheduled', 'needs_review'], about: 'Left out = needs_review, so the person can say' },
+      severity: { kind: 'choice', options: ['mild', 'moderate', 'severe', 'critical'], about: 'Only if stated' },
+      notes: { kind: 'text', about: 'Anything else' },
+      tags: { kind: 'list', about: 'Optional tags' },
+      my_read: { kind: 'text', about: "The PERSON'S own read, in their words, only if they told you" },
+    },
+  },
+  imaging: {
+    about:
+      'One radiology or imaging report per call: category "user", subcategory "imaging", date = the day of the scan. It shows on the timeline, and is read back under "medical-events". ' +
+      COPY_IT + 'findings and impression, whole, in the report\'s own words. ' + YOUR_READ + 'For example: "The report calls this benign. With this person\'s connective tissue it is worth asking about."',
+    fields: {
+      study: { kind: 'text', about: 'Required, e.g. "MRI brain without contrast"' },
+      findings: { kind: 'text', about: "The report's own words" },
+      impression: { kind: 'text', about: "The report's own words" },
+      provider: { kind: 'text', about: 'Who read it or ordered it, if it says' },
+      location: { kind: 'text', about: 'Where it was done' },
+      notes: { kind: 'text', about: 'Anything else' },
+      tags: { kind: 'list', about: 'Optional tags' },
+      my_read: { kind: 'text', about: "The PERSON'S own read, in their words, only if they told you" },
     },
   },
 }

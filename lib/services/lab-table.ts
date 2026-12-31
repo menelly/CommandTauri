@@ -28,6 +28,8 @@ export interface LabInput {
   reference_low?: number | null
   reference_high?: number | null
   reference_text?: string
+  /** Which lab ran it, when the report says. */
+  lab?: string
   flag?: string
   is_abnormal?: boolean
 }
@@ -40,6 +42,8 @@ export interface LabRow {
   /** "" when there's nothing to say, never "normal". */
   where: string
   earlier: string
+  /** "Highest of 10 results since Feb 2024." when it is one, else "". */
+  own: string
 }
 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
@@ -123,6 +127,63 @@ export function describeEarlier(latest: LabInput, before: LabInput[], show = 4):
 }
 
 /**
+ * 🪤 One result landing exactly on the bottom of its range is ordinary. Half a page of them means the reader took the
+ * range instead of the results. Every version before 1.1.2 did that to one hospital's PDFs, and those numbers are still
+ * saved on people's computers looking perfectly normal, so saved reports get asked the same question as new ones.
+ */
+export function tookTheRange(rows: { value: number | null | undefined; low: number | null | undefined }[]): boolean {
+  const withLow = rows.filter(r => r.value != null && r.low != null)
+  const onLow = withLow.filter(r => r.value === r.low)
+  return onLow.length >= 3 && onLow.length * 2 >= withLow.length
+}
+/** A saved report the old reader probably got wrong: it took the range, or a piece of a range became a test's name. */
+export function looksMisread(report: { results?: any[] }): boolean {
+  const rows = Array.isArray(report?.results) ? report.results : []
+  return tookTheRange(rows.map(r => ({ value: r?.value, low: r?.reference_low }))) || rows.some(r => r?.test_name && !/\p{L}/u.test(r.test_name))
+}
+
+/**
+ * 📈 A result against that person's OWN results, not against strangers.
+ * Ren's idea, 2026-12-31: a number barely over the line, or not over it at all, can still be somebody's highest in
+ * years. In range or not, this only says how it sits. It never says "fine".
+ */
+export function againstOwn(latest: LabInput, all: LabInput[]): string {
+  const exact = (r: LabInput) => typeof r.value === 'number' && !/^[<>≤≥]/.test(String(r.value_text ?? '').trim())
+  const same = (a?: string, b?: string) => (a || '').toLowerCase().replace(/[\s*]+/g, '').replace(/[μµ]/g, 'u') === (b || '').toLowerCase().replace(/[\s*]+/g, '').replace(/[μµ]/g, 'u')
+  if (!exact(latest)) return ''
+  const seen = new Set<string>()
+  const comparable = all.filter(r => r.date < latest.date && exact(r) && labKey(r.test_name || '') === labKey(latest.test_name || '')
+      && /%/.test(r.test_name || '') === /%/.test(latest.test_name || '') && same(r.unit, latest.unit))
+    .filter(r => { const k = `${r.date}|${r.value}`; return !seen.has(k) && Boolean(seen.add(k)) })
+    .sort((a, b) => b.date.localeCompare(a.date))
+  // Labs measure differently, so another lab's numbers aren't counted. An older entry may not say which lab it was.
+  const earlier = comparable.filter(r => !latest.lab || !r.lab || same(r.lab, latest.lab))
+  if (!earlier.length) return ''
+  const v = latest.value as number, values = earlier.map(r => r.value as number)
+  const when = (d: string) => `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`
+  const parts: string[] = []
+  if (earlier.length >= 2) {
+    const of = `of ${earlier.length + 1} results since ${when(earlier[earlier.length - 1].date)}.`
+    if (v > Math.max(...values)) parts.push(`Highest ${of}`)
+    else if (v < Math.min(...values)) parts.push(`Lowest ${of}`)
+  }
+  const last = earlier[0]
+  parts.push(`${v > values[0] ? 'Up from' : v < values[0] ? 'Down from' : 'Same as'} ${last.value_text ?? last.value} (${when(last.date)}).`)
+  if (!latest.lab || earlier.some(r => !r.lab)) parts.push('Not every result says which lab.')
+  return parts.join(' ')
+}
+
+/** Saved lab reports, flattened to one line per result. */
+export function flattenReports(reports: any[]): LabInput[] {
+  return reports.flatMap(rep => (Array.isArray(rep?.results) ? rep.results : []).map((r: any) => ({ ...r, date: r.date || rep.date, lab: rep.labName })))
+}
+
+export function ownHistoryLines(added: any[], existing: any[]): string[] {
+  const before = flattenReports(existing)
+  return flattenReports(added).map(r => ({ r, says: againstOwn(r, before) })).filter(x => x.says).map(x => `${x.r.test_name} ${x.r.value_text}: ${x.says}`)
+}
+
+/**
  * One row per test: the newest result between start and end, with everything older behind it.
  * `all` should be every lab on file, so a slide that began before the report's dates still shows.
  */
@@ -132,8 +193,10 @@ export function labRows(all: LabInput[], start: string, end: string): LabRow[] {
     if (!r?.test_name || !r.date) continue
     // "00) Sodium Chloride" is a line from an ER's medicine orders that the reader took for a lab
     if (/^\s*\d+\s*\)/.test(r.test_name)) continue
-    const key = labKey(r.test_name)
-    if (!key) continue
+    const name = labKey(r.test_name)
+    if (!name) continue
+    // "Neutrophils" as a percent and as a count are two results, and one of them used to vanish here
+    const key = /%/.test(r.test_name) || r.unit?.trim() === '%' ? `${name} %` : name
     byTest.set(key, [...(byTest.get(key) || []), r])
   }
   const rows: (LabRow & { order: number })[] = []
@@ -152,6 +215,7 @@ export function labRows(all: LabInput[], start: string, end: string): LabRow[] {
     rows.push({
       ...placeOf(key), name: latest.test_name!, date: latest.date, result: latest,
       where: whereInRange(latest), earlier: describeEarlier(latest, sorted.slice(i + 1).filter(r => r.date < latest.date)),
+      own: againstOwn(latest, sorted).match(/^(?:Highest|Lowest)[^.]*\./)?.[0] ?? '',
     })
   }
   return rows.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)).map(({ order: _order, ...row }) => row)

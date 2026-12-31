@@ -161,7 +161,7 @@ const isSensitive = (id: string) => SENSITIVE_TRACKERS.includes(id)
 const OFF_UNLESS_CHOSEN = ['self-care']
 
 /** Labels the app puts on entries by itself (lab results, timeline). */
-const TAGS_THE_APP_ADDS = ['lab-results', 'auto-added', 'abnormal-only', 'medication', 'auto-from-tracker']
+const TAGS_THE_APP_ADDS = ['added-by-ai', 'lab-results', 'auto-added', 'abnormal-only', 'medication', 'auto-from-tracker']
 
 /** Everything except the disclosures that need a deliberate decision. */
 const ALL_SAFE_TRACKERS = TRACKER_OPTIONS.map(t => t.id).filter(id => !isSensitive(id) && !OFF_UNLESS_CHOSEN.includes(id))
@@ -236,6 +236,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
   const [includeJournal, setIncludeJournal] = useState(false)
   const [includeLabs, setIncludeLabs] = useState(true)
   const [includeTimeline, setIncludeTimeline] = useState(true)
+  const [includeSecondReads, setIncludeSecondReads] = useState(false) // opinions go on paper only when asked for
   const [includeWorkDisability, setIncludeWorkDisability] = useState(false)
   // 💼 How many work records exist. The lawyer's copy is built around them, and the page to add them
   // is easy to miss (Ren, 2026-12-24), so this screen says so instead of quietly printing nothing.
@@ -536,8 +537,9 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
           ? forThisReport(allUserDataFull)
             .filter((r: any) => r.subcategory?.startsWith('lab-results'))
             .flatMap((r: any) => unpackTrackerEntries(r.content).flatMap((c: any) =>
-              (Array.isArray(c.results) ? c.results : []).map((x: any) => ({ ...x, date: x.date || c.date || r.date }))))
+              (Array.isArray(c.results) ? c.results : []).map((x: any) => ({ ...x, date: x.date || c.date || r.date, lab: c.labName }))))
           : [],
+        includeSecondReads,
         labResults: labRecords.map(r => ({
           date: r.date,
           content: typeof r.content === 'string' ? JSON.parse(r.content) : r.content,
@@ -902,6 +904,15 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <div>
+                    <Label htmlFor="report-includeSecondReads">Include what you and your AI think it means</Label>
+                    <p id="report-second-reads-note" className="text-xs text-muted-foreground">
+                      For the labs and timeline events in this report. Your own words first, then your AI&apos;s, labelled with which AI said it. What the report itself says isn&apos;t changed.
+                    </p>
+                  </div>
+                  <Switch id="report-includeSecondReads" aria-describedby="report-second-reads-note" checked={includeSecondReads} onCheckedChange={setIncludeSecondReads} />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
                     <Label htmlFor="report-includeGenetics">Include My Known Variants</Label>
                     <p id="report-genetics-note" className="text-xs text-muted-foreground">
                       Your own genetics only, never your family&apos;s. In the US, life, disability and long-term care insurers can still use genetic results, so this starts off every time.
@@ -996,6 +1007,7 @@ export function PrintExportModal({ isOpen, onClose }: PrintExportModalProps) {
                       includeJournal && 'Journal',
                       includeLabs && 'Labs',
                       includeTimeline && 'Timeline',
+                      includeSecondReads && 'What you and your AI think',
                       includeGenetics && 'My Known Variants',
                       evidencePicked.length > 0 && `Gaslight Garage (${evidencePicked.length})`,
                       includeWorkDisability && 'Work & Disability',

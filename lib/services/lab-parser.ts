@@ -19,6 +19,7 @@
 
 import { extractLabResultsGeometry } from './lab-geometry';
 import { checkLabValueSanity } from './lab-sanity-check';
+import { tookTheRange } from './lab-table';
 import type { PdfToken } from './text-extractor';
 import { formatDateForStorage } from '../utils/local-day';
 
@@ -26,11 +27,9 @@ import { formatDateForStorage } from '../utils/local-day';
  *  list from any extractor (geometry, text-fallback, etc.) so the UI gets
  *  consistent "verify this value?" prompts regardless of extraction path. */
 function applySanityChecks(results: LabResult[]): LabResult[] {
-  // 🪤 One result landing exactly on the bottom of its range is ordinary. Half a page of them means the
-  // reader took the range instead of the results, whatever layout it came from, so ask about each one.
-  const withLow = results.filter(r => r.value !== null && r.referenceLow !== null);
-  const onLow = withLow.filter(r => r.value === r.referenceLow);
-  const readTheRange = onLow.length >= 3 && onLow.length * 2 >= withLow.length;
+  // 🪤 Half a page of results sitting exactly on the bottom of the range: ask about each one (why: tookTheRange).
+  const onLow = results.filter(r => r.value !== null && r.value === r.referenceLow);
+  const readTheRange = tookTheRange(results.map(r => ({ value: r.value, low: r.referenceLow })));
   return results.map((r) => {
     const check = checkLabValueSanity(r);
     if (check.ok && readTheRange && onLow.includes(r)) {

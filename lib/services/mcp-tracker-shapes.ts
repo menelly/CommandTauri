@@ -104,6 +104,12 @@ export function canonicalizeTrackerRow(
   if (isDiabetesTarget(category, subcategory) || isAdherenceTarget(category, subcategory)) {
     return { category, subcategory, rowPerEntryAddable: false, specialAddable: true }
   }
+  // 🧪🏥 one row per lab report / timeline event; both can be added to (mcp-records.ts)
+  for (const kind of ['lab-results', 'medical-events']) {
+    if (category === 'user' && (subcategory === kind || subcategory.startsWith(`${kind}-`))) {
+      return { category, subcategory: kind, rowPerEntryAddable: false, specialAddable: true }
+    }
+  }
   const geneticDrawer = isGeneticVariantRow(category, subcategory)
   if (geneticDrawer) {
     return { category: 'user', subcategory: geneticDrawer, rowPerEntryAddable: false, specialAddable: true }

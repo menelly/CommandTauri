@@ -221,8 +221,7 @@ export default function ImportRecordsPage() {
                 Drop your lab reports and other medical PDFs. We read the
                 structured lab values deterministically — only what&apos;s
                 printed in the file, nothing guessed — and show you each one
-                with a checkbox before it lands on your Labs dashboard. Want
-                results saved straight away with no review step?{" "}
+                with a checkbox before it lands on your Labs dashboard. Only here for labs?{" "}
                 <Link href="/import?mode=lab" className="underline text-[var(--text-main)]">
                   Use the lab-only importer
                 </Link>
@@ -282,7 +281,7 @@ export default function ImportRecordsPage() {
           </h2>
           <p className="text-xs text-[var(--text-muted)]">
             {labOnly
-              ? "Drop your LabCorp / Quest / hospital lab PDFs here. We read the columns by position — value, unit, reference range, abnormal flag — and surface them on your Labs dashboard with trends. Upload the PDF (don't paste text): the column positions only exist in the file."
+              ? "Drop your LabCorp / Quest / hospital lab PDFs here. We read the columns by position — value, unit, reference range, abnormal flag — and surface them on your Labs dashboard with trends. If your portal only gives you a picture of the results, copy the table off the page and paste it instead."
               : "Lab panels, after-visit summaries with results, hospital printouts — drop them here. The number-anchored lab parser reads every value it can find in the text, then shows you a review screen with checkboxes so you can uncheck anything that doesn't belong before it lands on your Lab Results."}
           </p>
           <div className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-2)] p-3 text-xs text-[var(--text-muted)] flex items-start gap-2">

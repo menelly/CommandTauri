@@ -5,7 +5,7 @@
  * lab-table.golden.test.ts: "normal" is where things hide.
  * 🔒 Every number here is made up.
  */
-import { describeEarlier, labKey, labRows, whereInRange, type LabInput } from './lab-table'
+import { looksMisread, describeEarlier, labKey, labRows, whereInRange, type LabInput } from './lab-table'
 
 let failed = 0
 function check(name: string, got: unknown, want: unknown) {
@@ -48,6 +48,13 @@ check('a slide that started before the report still shows', rows[1].earlier, '11
 check('and it says where it landed', rows[1].where, 'at the very bottom of the range')
 
 check('an IV bag from an ER report is not a lab', labRows([lab('2026-11-01', '00) Sodium Chloride', 0.9, 4, null), lab('2026-11-01', '25-OH Vitamin D', 40, 30, 100)], '2026-10-01', '2026-12-31').map(r => r.name), ['25-OH Vitamin D'])
+
+console.log('\n🪤 saved before 1.1.2, and wrong')
+const res = (value: number, low: number, test_name = 'Examplium') => ({ test_name, value, reference_low: low })
+check('a page of range-bottoms is a misread', looksMisread({ results: [res(12, 12), res(4, 4), res(80, 80), res(9, 4)] }), true)
+check('one on the line is just a result', looksMisread({ results: [res(12, 12), res(5, 4), res(85, 80)] }), false)
+check('a test called "4 -"', looksMisread({ results: [res(27, 0, '4 -')] }), true)
+check('names in any alphabet are names', looksMisread({ results: [res(27, 0, 'Глюкоза')] }), false)
 
 console.log(failed ? `\n❌ ${failed} failed` : '\n✅ lab-table: all good')
 process.exit(failed ? 1 : 0)
