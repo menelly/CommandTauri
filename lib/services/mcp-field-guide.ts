@@ -334,7 +334,7 @@ export const GUIDES: Record<string, TrackerGuide> = {
       YOUR_READ + 'It can go on the whole report and on any single result: a pattern across tests, or "in range, but not fine for this person". The answer to this call says how each number sits against their own earlier ones, so read that, and add to your ai_read if it changes what you think. ' +
       'Each result: { test_name, value (exactly as printed; send it as text to keep every digit, since the number 1.010 turns into 1.01. Words are fine: "Negative", "<1.0", "1:160"), unit, reference_low, reference_high, reference_text (the range as printed), flag (only if the report prints one), ai_read }. Leave out whatever the report doesn\'t print. ' +
       'The answer may ask you to check a number against the report again: it is already saved, so look, and fix it with chaos_update_entry if it was a slip. ' +
-      'To change one test later: chaos_update_entry with the report\'s id and changes { test_name: "which one", ...what changes }; rename_to fixes a wrong test name. A new ai_read is added beside the older ones.',
+      'To change one test later: chaos_update_entry with the report\'s id and changes { test_name: "which one", ...what changes }; rename_to fixes a wrong test name. A new ai_read is added beside the older ones. Got one wrong? changes { withdraw_ai_read: { at: "that read\'s own at, copied exactly", by: "your name and model", why }, ai_read: the better one }: the old one stays visible, crossed out, and never prints. Works on events too.',
     fields: {
       report_name: { kind: 'text', about: 'What the report is called, e.g. "CBC with differential"' },
       lab_name: { kind: 'text', about: 'Which lab or hospital, if it says' },

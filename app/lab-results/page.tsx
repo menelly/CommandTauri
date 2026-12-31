@@ -33,7 +33,7 @@ import Link from "next/link";
 import SecondRead from '@/components/second-read'
 import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge'
 import { againstOwn, flattenReports, heldBack, labKey, reportsForHistory, sameScale } from '@/lib/services/lab-table'
-import type { AiRead } from '@/lib/services/mcp-records'
+import { standingReads, withdrawRead, type AiRead } from '@/lib/services/mcp-records'
 import { confirmAsync } from "@/components/ui/confirm-host"
 
 interface LabResult {
@@ -83,7 +83,7 @@ interface LabReport {
   addedToTimelineEntries?: TimelineEntry[]
 }
 
-const worthALook = (r: LabResult) => Boolean(r.aiReads?.some(a => a.worthAttention))
+const worthALook = (r: LabResult) => standingReads(r).some(a => a.worthAttention)
 
 export default function LabResultsPage() {
   const { saveData, getAllCategoryData, deleteData } = useDailyData()
@@ -146,9 +146,10 @@ export default function LabResultsPage() {
   }, [loadReports])
 
   /** The person's own read, on the whole report or on one test in it. Throws if it didn't save. */
-  const saveMyRead = async (report: LabReport, text: string, idx?: number) => {
-    const mine = { myRead: text || undefined }
-    const updated = idx === undefined ? { ...report, ...mine } : { ...report, results: report.results.map((r, i) => (i === idx ? { ...r, ...mine } : r)) }
+  const saveMyRead = (report: LabReport, text: string, idx?: number) => saveRead(report, () => ({ myRead: text || undefined }), idx)
+  const crossOut = (report: LabReport, at: string, idx?: number) => saveRead(report, on => ({ aiReads: withdrawRead(on.aiReads || [], at, { at: new Date().toISOString(), by: 'you' }) }), idx)
+  const saveRead = async (report: LabReport, change: (on: { aiReads?: AiRead[] }) => { myRead?: string; aiReads?: AiRead[] }, idx?: number) => {
+    const updated = idx === undefined ? { ...report, ...change(report) } : { ...report, results: report.results.map((r, i) => (i === idx ? { ...r, ...change(r) } : r)) }
     await saveData(report.date, CATEGORIES.USER, (report as any)._subcategory || `lab-results-${report.id}`, JSON.stringify(updated))
     await loadReports()
   }
@@ -808,7 +809,7 @@ export default function LabResultsPage() {
                                         <div className="sticky left-0 w-[min(42rem,calc(100vw-6.5rem))]">
                                           {againstMine && <p className="text-xs text-[var(--text-muted)]">📈 Next to your own results: {againstMine}</p>}
                                           {(result.myRead || result.aiReads?.length) && (
-                                            <SecondRead about={result.test_name} myRead={result.myRead} aiReads={result.aiReads} onSaveMine={text => saveMyRead(report, text, idx)} />
+                                            <SecondRead about={result.test_name} myRead={result.myRead} aiReads={result.aiReads} onSaveMine={text => saveMyRead(report, text, idx)} onCrossOut={at => crossOut(report, at, idx)} />
                                           )}
                                         </div>
                                       </td></tr>
@@ -819,7 +820,7 @@ export default function LabResultsPage() {
                             </tbody>
                           </table>
                         </div>
-                        <SecondRead about="this report" myRead={report.myRead} aiReads={report.aiReads} onSaveMine={text => saveMyRead(report, text)} />
+                        <SecondRead about="this report" myRead={report.myRead} aiReads={report.aiReads} onSaveMine={text => saveMyRead(report, text)} onCrossOut={at => crossOut(report, at)} />
                       </div>
                     )}
                   </CardContent>

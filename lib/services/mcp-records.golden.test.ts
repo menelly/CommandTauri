@@ -5,7 +5,7 @@
  * mcp-records.golden.test.ts: labs, history and imaging through the AI door.
  * 🔒 Every number, name and place here is made up.
  */
-import { prepareRecordEdit, prepareRecords, rangeEnds, secondReads, HISTORY, IMAGING, LABS, type RecordKind } from './mcp-records'
+import { standingReads, prepareRecordEdit, prepareRecords, rangeEnds, secondReads, HISTORY, IMAGING, LABS, type RecordKind } from './mcp-records'
 import { againstOwn, labRows, ownHistoryLines, type LabInput } from './lab-table'
 import { canonicalizeTrackerRow, matchesSubcategoryFilter } from './mcp-tracker-shapes'
 import { GUIDES } from './mcp-field-guide'
@@ -122,6 +122,13 @@ check('a second AI is added beside the first', mirrored.updated.results[0].aiRea
 check('and the report is untouched', [mirrored.updated.results[0].value, mirrored.changed, mirrored.summary.includes('unchanged')], [13.3, ['aiReads'], true])
 check('fixing a number keeps the reads', edit(LABS, c, { test_name: 'Hemoglobin', value: 12.8 }).updated.results[0].aiReads.length, 1)
 check('a piece of the range was saved as the name', ((r: any) => [r.test_name, r.value, r.flag, r.aiReads])(edit(LABS, { ...c, results: [{ test_name: '4 -', value: 25, value_text: '25', unit: '', reference_low: null, reference_high: null, reference_text: '', flag: '' }] }, { test_name: '4 -', rename_to: 'ESR', value: 31, reference_text: '4 - 25', flag: 'High' }).updated.results[0]), ['ESR', 31, 'H', undefined])
+const oops = c.results[0].aiReads[0].at
+const taken = edit(LABS, c, { test_name: 'Hemoglobin', withdraw_ai_read: { at: oops, by: 'Claude Opus 5.6', why: 'I had not read their notes.' }, ai_read: { by: 'Claude Opus 5.6', means: 'The better one.' } })
+check('a note taken back is still there, crossed out, with the better one beside it', taken.updated.results[0].aiReads.map((r: any) => [r.means, Boolean(r.withdrawn), r.withdrawn?.why]), [['In range, but low for them.', true, 'I had not read their notes.'], ['The better one.', false, undefined]])
+check('and it never reaches paper', JSON.stringify(secondReads([{ content: taken.updated }], [])).match(/In range, but low for them/g)?.length, 1) // the whole-report one still stands
+check('it also stops asking for a look', standingReads(taken.updated.results[0]).some(r => r.worthAttention), false)
+check('taking back nothing says what there is', says(edit(LABS, c, { test_name: 'Hemoglobin', withdraw_ai_read: { at: 'yesterday', by: 'X' } }), oops))
+check('nobody takes one back unsigned', says(edit(HISTORY, pastEvent, { withdraw_ai_read: { at: oops } }), 'your name'))
 check('which test?', says(edit(LABS, c, { value: 3 }), 'test_name'))
 check('no such test: here is what there is', says(edit(LABS, c, { test_name: 'Zinc', value: 3 }), 'Hemoglobin, RBC'))
 check('an event', [edit(HISTORY, pastEvent, { status: 'ongoing' }).updated.status, edit(HISTORY, pastEvent, { status: 'ongoing' }).updated.aiEditHistory[0].previous], ['ongoing', { status: 'resolved' }])

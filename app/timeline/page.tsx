@@ -61,7 +61,7 @@ import TagInput from '@/components/tag-input';
 import LongWords from '@/components/long-words';
 import SecondRead from '@/components/second-read';
 import { MCP_DATA_CHANGED_EVENT } from '@/lib/mcp-bridge';
-import type { AiRead } from '@/lib/services/mcp-records';
+import { withdrawRead, type AiRead } from '@/lib/services/mcp-records';
 
 import Link from "next/link";
 
@@ -284,8 +284,10 @@ export default function TimelinePage() {
   };
 
   /** The person's own read of one event. Throws if it didn't save. */
-  const saveMyRead = async (event: MedicalEvent, text: string) => {
-    const updated = { ...event, myRead: text || undefined, updatedAt: new Date().toISOString() };
+  const saveMyRead = (event: MedicalEvent, text: string) => saveRead(event, { myRead: text || undefined });
+  const crossOut = (event: MedicalEvent, at: string) => saveRead(event, { aiReads: withdrawRead(event.aiReads || [], at, { at: new Date().toISOString(), by: 'you' }) });
+  const saveRead = async (event: MedicalEvent, change: Partial<MedicalEvent>) => {
+    const updated = { ...event, ...change, updatedAt: new Date().toISOString() };
     const day = formatDateForStorage(storedDay(event.date)), subcategory = `${SUBCATEGORIES.MEDICAL_EVENTS}-${event.id}`;
     await saveData(day, CATEGORIES.USER, subcategory, JSON.stringify(updated));
     await clearOtherCopies(subcategory, day);
@@ -1202,7 +1204,7 @@ export default function TimelinePage() {
                     )}
                     {/* medications come from their own list, so there is no event here to write on */}
                     {!selectMode && !event.tags?.includes('auto-from-tracker') && (
-                      <SecondRead about={event.title} myRead={event.myRead} aiReads={event.aiReads} onSaveMine={text => saveMyRead(event, text)} />
+                      <SecondRead about={event.title} myRead={event.myRead} aiReads={event.aiReads} onSaveMine={text => saveMyRead(event, text)} onCrossOut={at => crossOut(event, at)} />
                     )}
                   </CardContent>
                 </Card>

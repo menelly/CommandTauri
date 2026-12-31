@@ -47,6 +47,8 @@ export interface AiRead {
   worthAttention?: boolean
   askAbout?: string
   tellApart?: string
+  /** Taken back: still shown, crossed out, and never printed. */
+  withdrawn?: { at: string; by: string; why?: string }
 }
 
 export interface NewRecord { date: string; subcategory: string; content: Obj; tags: string[] }
@@ -99,6 +101,8 @@ function readFrom(raw: unknown, now: string, where: string): { read?: AiRead; er
   }
 }
 const readsOf = (o: Obj): AiRead[] => (Array.isArray(o.aiReads) ? o.aiReads : [])
+/** The ones nobody has taken back. Only these count, flag, or reach a doctor. */
+export const standingReads = (o: { aiReads?: AiRead[] }): AiRead[] => readsOf(o).filter(r => !r.withdrawn)
 
 // ── layer 1: labs, copied ──────────────────────────────────────────────────
 
@@ -227,7 +231,7 @@ function prepareLabs(date: string, entry: Obj, existing: Obj[], now: string, tod
   if (rows.length === 0) return { ok: true, toAdd: [], added: [], skipped, pleaseCheck, summary: '' }
   const id = `lab-ai-${newId()}`
   const marked = rows.filter(r => r.is_abnormal).length
-  const noticed = rows.filter(r => !r.is_abnormal && readsOf(r).some(x => x.worthAttention)).length
+  const noticed = rows.filter(r => !r.is_abnormal && standingReads(r).some(x => x.worthAttention)).length
   return {
     ok: true, skipped, pleaseCheck, added: rows.map(asGiven),
     toAdd: [{
@@ -345,7 +349,7 @@ export function prepareRecords(
 
 // ── fixing one, by id ──────────────────────────────────────────────────────
 
-const SHARED_EDITS = ['my_read', 'ai_read']
+const SHARED_EDITS = ['my_read', 'ai_read', 'withdraw_ai_read']
 const without = (o: Obj, keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)))
 
 /** An AI's read is added beside the older ones. Everything else that changes keeps its old value in aiEditHistory. */
@@ -359,7 +363,7 @@ export function prepareRecordEdit(kind: RecordKind, saved: Obj, changes: unknown
   let about = name
 
   if (isLabs) {
-    const errors = strangers(changes, ['report_name', 'my_read', 'ai_read', 'test_name', 'rename_to', 'value', 'unit', 'reference_low', 'reference_high', 'reference_text', 'flag'], 'A lab report')
+    const errors = strangers(changes, ['report_name', 'my_read', 'ai_read', 'withdraw_ai_read', 'test_name', 'rename_to', 'value', 'unit', 'reference_low', 'reference_high', 'reference_text', 'flag'], 'A lab report')
     for (const f of ['report_name', 'rename_to']) if (!blank(changes[f]) && typeof changes[f] !== 'string') errors.push(`"${f}" must be text.`)
     if (errors.length) return { ok: false, errors }
     const rowChanges = without(changes, ['report_name', 'test_name', 'rename_to', ...SHARED_EDITS])
@@ -426,16 +430,32 @@ export function prepareRecordEdit(kind: RecordKind, saved: Obj, changes: unknown
   const onlyRead = changed.every(c => c === 'aiReads')
   return {
     ok: true, updated: next, changed, pleaseCheck,
-    summary: onlyRead ? `${about}: your AI added what it thinks this may mean. The report itself is unchanged.` : `${about}: changed ${changed.map(c => ({ aiReads: "your AI's read", myRead: 'your own read' }[c] ?? c)).join(', ')}. Old values are kept.`,
+    summary: onlyRead ? `${about}: your AI ${blank(changes.withdraw_ai_read) ? 'added what it thinks this may mean' : blank(changes.ai_read) ? 'took back something it said' : 'took back something it said, and wrote it again'}. The report itself is unchanged.` : `${about}: changed ${changed.map(c => ({ aiReads: "your AI's read", myRead: 'your own read' }[c] ?? c)).join(', ')}. Old values are kept.`,
   }
 }
+
+export const withdrawRead = (reads: AiRead[], at: string, how: NonNullable<AiRead['withdrawn']>): AiRead[] =>
+  reads.map(r => (r.at === at && !r.withdrawn ? { ...r, withdrawn: how } : r))
 
 function addReads(target: Obj, changes: Obj, now: string, where: string): { next: Obj; changed: string[]; errors: string[]; old?: unknown } {
   const { read, errors } = readFrom(changes.ai_read, now, where)
   if (!blank(changes.my_read) && typeof changes.my_read !== 'string') errors.push(`${where}: "my_read" must be text.`)
   const next = { ...target }, changed: string[] = []
   let old: unknown
-  if (!errors.length && read) { next.aiReads = [...readsOf(target), read]; changed.push('aiReads') }
+  // Taking one back: by the exact "at" it was written, signed, with a reason. A correction added underneath isn't enough,
+  // because the wrong note still sat above it, on its way to a doctor. (Poctobot, 2026-12-31, about their own note.)
+  let reads = readsOf(target)
+  const back = changes.withdraw_ai_read
+  if (back !== undefined && back !== null) {
+    if (!isObj(back) || blank(back.at) || blank(back.by) || typeof back.by !== 'string' || (!blank(back.why) && typeof back.why !== 'string')) errors.push(`${where}: "withdraw_ai_read" must be {"at": "the read's own at, copied exactly", "by": "your name and model", "why": "..."}.`)
+    else {
+      const hits = reads.filter(r => r.at === back.at && !r.withdrawn)
+      if (hits.length !== 1) errors.push(`${where}: ${hits.length ? 'more than one read was' : 'no standing read was'} written at "${back.at}". Its reads: ${reads.map(r => `${r.at} (${r.by}${r.withdrawn ? ', already taken back' : ''})`).join('; ') || 'none'}.`)
+      else if (!errors.length) { reads = withdrawRead(reads, back.at, { at: now, by: back.by.trim(), ...(blank(back.why) ? {} : { why: back.why.trim() }) }); changed.push('aiReads') }
+    }
+  }
+  if (!errors.length && read) { reads = [...reads, read]; if (!changed.includes('aiReads')) changed.push('aiReads') }
+  if (!errors.length && changed.includes('aiReads')) next.aiReads = reads
   if (!errors.length && !blank(changes.my_read) && changes.my_read.trim() !== target.myRead) { old = target.myRead ?? null; next.myRead = changes.my_read.trim(); changed.push('myRead') }
   return { next, changed, errors, old }
 }
@@ -446,7 +466,7 @@ function addReads(target: Obj, changes: Obj, now: string, where: string): { next
 export function secondReads(labRecords: any[], events: any[]): { about: string; lines: string[] }[] {
   const linesOf = (o: Obj, prefix = ''): string[] => [
     ...(blank(o.myRead) ? [] : [`${prefix}Patient: ${o.myRead}`]),
-    ...readsOf(o).map(r => `${prefix}${r.by} (AI), ${String(r.at).slice(0, 10)}: ${r.means}`
+    ...standingReads(o).map(r => `${prefix}${r.by} (AI), ${String(r.at).slice(0, 10)}: ${r.means}`
       + (r.askAbout ? ` Worth asking: ${r.askAbout}` : '') + (r.tellApart ? ` What would tell them apart: ${r.tellApart}` : '')),
   ]
   const labs = labRecords.filter(rec => !heldBack(rec?.content)).map(rec => {
