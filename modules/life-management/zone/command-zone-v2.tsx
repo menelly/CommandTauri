@@ -39,7 +39,7 @@ import SurvivalButton from '@/components/survival-button'
 import DailyPrompts from '@/components/daily-prompts'
 import { useDailyData } from '@/lib/database/hooks/use-daily-data'
 import { CATEGORIES, formatDateForStorage } from '@/lib/database/dexie-db'
-import confetti from 'canvas-confetti'
+import { fireSparkleCelebration } from '@/lib/sparkle-celebration'
 
 import { useRouter } from "next/navigation";
 
@@ -203,65 +203,19 @@ export default function CommandZone() {
   const [selfCareEditing, setSelfCareEditing] = useState(false)
   const [newSelfCareLabel, setNewSelfCareLabel] = useState('')
   const { saveData: saveDailyData, getSpecificData: getDailySpecific } = useDailyData()
-  const [celebrationEmojis, setCelebrationEmojis] = useState<Array<{id: number, emoji: string, x: number, y: number}>>([])
 
   // The epic task celebration function! 🎉
+  // The same cannon every tracker uses, loaded with the home page's own crowd. It used to have a private copy
+  // that never asked about Off or "hold still" (found 2027-01-01, because Ren counts penguins).
   const triggerBigCelebration = useCallback(() => {
-    // Respect the global Celebrations pref (Off / Subtle / Party / CHAOS).
-    // Until 2026-05-05 this function bypassed it entirely, which was bad
-    // for migraine and sensory-sensitive users who'd correctly turned it
-    // off in Visual Settings and still got hit with full confetti+emoji
-    // bombs from the command-center checkboxes.
-    const confettiLevel = getPref('chaos-confetti-level') || 'medium'
-    if (confettiLevel === 'none') return
-    const scale = confettiLevel === 'low' ? 0.3 : confettiLevel === 'medium' ? 0.6 : 1.0
-
-    confetti({
-      particleCount: Math.round(150 * scale),
-      spread: 70,
-      origin: { y: 0.6 },
-      colors: ['#b19cd9', '#87ceeb', '#dda0dd', '#f0e6ff', '#e6f3ff']
-    })
-
-    setTimeout(() => {
-      confetti({
-        particleCount: Math.round(100 * scale),
-        angle: 60,
-        spread: 55,
-        origin: { x: 0 },
-        colors: ['#b19cd9', '#87ceeb', '#dda0dd']
-      })
-    }, 200)
-
-    setTimeout(() => {
-      confetti({
-        particleCount: Math.round(100 * scale),
-        angle: 120,
-        spread: 55,
-        origin: { x: 1 },
-        colors: ['#b19cd9', '#87ceeb', '#dda0dd']
-      })
-    }, 400)
-
-    // Floating celebration emojis! 🐧🐙✨
     const isAceMode = Math.random() < 0.25 // ~1 in 4: octopus takeover! 🐙💜
-    const celebrationEmojis = isAceMode
-      ? ['🐙', '💜', '✨', '🐧', '🐙', '💜', '🌟', '🐙', '🎉', '💜']
-      : ['🎉', '🐧', '✨', '🌟', '💜', '🐙', '🎯', '🚀', '⭐', '🎊']
-    const baseCount = isAceMode ? 10 : 8
-    const emojiCount = Math.max(1, Math.round(baseCount * scale))
-    const newEmojis = Array.from({ length: emojiCount }, (_, i) => ({
-      id: Date.now() + i,
-      emoji: celebrationEmojis[Math.floor(Math.random() * celebrationEmojis.length)],
-      x: Math.random() * 80 + 10,
-      y: Math.random() * 80 + 10
-    }))
-
-    setCelebrationEmojis(newEmojis)
-
-    setTimeout(() => {
-      setCelebrationEmojis([])
-    }, 3000)
+    fireSparkleCelebration({
+      dominantEmoji: null,
+      emojis: isAceMode
+        ? ['🐙', '💜', '✨', '🐧', '🐙', '💜', '🌟', '🐙', '🎉', '💜']
+        : ['🎉', '🐧', '✨', '🌟', '💜', '🐙', '🎯', '🚀', '⭐', '🎊'],
+      emojiCount: isAceMode ? 10 : 8,
+    })
   }, [])
   const [gearCheck, setGearCheck] = useState<GearItem[]>([
     { id: '1', name: 'Purse/Bag', completed: false, essential: true },
@@ -421,6 +375,17 @@ export default function CommandZone() {
     setSelfCare(updated)
     saveSelfCare(updated)
     setNewSelfCareLabel('')
+  }
+
+  // ✏️ Your list, your words (Ren, 2027-01-01). The id stays the same, so today's tick and the link stay too,
+  // and days already saved keep the words they were saved with. Left blank = keep the old words.
+  const renameSelfCareItem = (itemId: string, label: string) => {
+    const words = label.trim()
+    const item = selfCare.find(i => i.id === itemId)
+    if (!item || !words || words === item.label) return
+    const updated = selfCare.map(i => i.id === itemId ? { ...i, label: words } : i)
+    setSelfCare(updated)
+    saveSelfCare(updated)
   }
 
   const removeSelfCareItem = (itemId: string) => {
@@ -832,6 +797,29 @@ export default function CommandZone() {
           <div className="space-y-2">
             {selfCare.map(item => (
               <div key={item.id} className="flex items-center justify-between group">
+                {selfCareEditing ? (
+                  <div className="flex items-center gap-2 sm:gap-3 flex-1 py-1 pr-2">
+                    <Checkbox
+                      aria-label={item.label}
+                      checked={item.checked}
+                      onCheckedChange={() => toggleSelfCare(item.id)}
+                    />
+                    <Input
+                      key={item.label}
+                      aria-label={`Change the words: ${item.label}`}
+                      defaultValue={item.label}
+                      onBlur={(e) => {
+                        renameSelfCareItem(item.id, e.target.value)
+                        if (!e.target.value.trim()) e.target.value = item.label
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') e.currentTarget.blur()
+                        if (e.key === 'Escape') { e.currentTarget.value = item.label; e.currentTarget.blur() }
+                      }}
+                      className="text-sm h-8"
+                    />
+                  </div>
+                ) : (
                 <label className="flex items-center gap-2 sm:gap-3 cursor-pointer flex-1 py-1">
                   <Checkbox
                     checked={item.checked}
@@ -841,6 +829,7 @@ export default function CommandZone() {
                     {item.label}
                   </span>
                 </label>
+                )}
                 <div className="flex items-center gap-1">
                   {item.link && (
                     <Button
@@ -1020,25 +1009,6 @@ export default function CommandZone() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* The Epic Celebration Overlay! 🎉🐧 */}
-      {celebrationEmojis.length > 0 && (
-        <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-          {celebrationEmojis.map((emoji) => (
-            <div
-              key={emoji.id}
-              className="absolute text-4xl animate-bounce"
-              style={{
-                left: `${emoji.x}%`,
-                top: `${emoji.y}%`,
-                animationDuration: '2s',
-                animationDelay: `${Math.random() * 0.5}s`,
-              }}
-            >
-              {emoji.emoji}
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

@@ -49,6 +49,9 @@ export function setChosenEmoji(emoji: ChosenEmoji | null): void {
 interface SparkleOptions {
   /** Override the dominant emoji for this single fire (Command Zone uses 'random'). */
   dominantEmoji?: ChosenEmoji | null
+  /** Bring your own crowd: the emojis to pick from, and how many at full size (the home page has rockets). */
+  emojis?: readonly string[]
+  emojiCount?: number
   /** Suppress floating emojis (confetti only). Default false. */
   noEmojis?: boolean
 }
@@ -109,13 +112,14 @@ export function fireSparkleCelebration(opts: SparkleOptions = {}): void {
 
   // Floating emoji rain.
   const dominant = opts.dominantEmoji !== undefined ? opts.dominantEmoji : getChosenEmoji()
-  const baseCount = 8
+  const baseCount = opts.emojiCount ?? 8
+  const pool = opts.emojis ?? NEUTRAL_POOL
   const emojiCount = Math.max(1, Math.round(baseCount * scale))
   for (let i = 0; i < emojiCount; i++) {
     const useDominant = dominant && Math.random() < DOMINANT_WEIGHT
     const emoji = useDominant
       ? dominant
-      : NEUTRAL_POOL[Math.floor(Math.random() * NEUTRAL_POOL.length)]
+      : pool[Math.floor(Math.random() * pool.length)]
     emojis.push(spawnFloatingEmoji(emoji as string, i))
   }
 }
@@ -135,30 +139,21 @@ function spawnFloatingEmoji(emoji: string, index: number): HTMLElement {
     'user-select: none',
     'z-index: 9999',
     'opacity: 0',
-    `animation: chaos-sparkle-emoji 3s ease-out ${index * 40}ms forwards`,
     'will-change: transform, opacity',
   ].join(';')
   document.body.appendChild(el)
+  // 🐧 Flown with the browser's own animate(), not a CSS animation: Static Mode blanks every CSS animation on
+  // the page, which left the penguins invisible (opacity 0) for anyone who wants still boxes AND confetti.
+  // Whether they may fly at all is decided once, by celebrationMayMove() above.
+  el.animate(
+    [
+      { opacity: 0, transform: 'translateY(0) scale(0.5) rotate(0deg)' },
+      { opacity: 1, transform: 'translateY(-10px) scale(1) rotate(-8deg)', offset: 0.15 },
+      { opacity: 1, transform: 'translateY(-40px) scale(1) rotate(8deg)', offset: 0.8 },
+      { opacity: 0, transform: 'translateY(-80px) scale(0.7) rotate(0deg)' },
+    ],
+    { duration: 3000, delay: index * 40, easing: 'ease-out', fill: 'forwards' },
+  )
   setTimeout(() => el.remove(), 3500 + index * 40)
-
-  ensureKeyframesInjected()
   return el
-}
-
-let keyframesInjected = false
-function ensureKeyframesInjected(): void {
-  if (keyframesInjected) return
-  if (typeof document === 'undefined') return
-  const style = document.createElement('style')
-  style.setAttribute('data-chaos-sparkle', 'true')
-  style.textContent = `
-    @keyframes chaos-sparkle-emoji {
-      0%   { opacity: 0; transform: translateY(0) scale(0.5) rotate(0deg); }
-      15%  { opacity: 1; transform: translateY(-10px) scale(1) rotate(-8deg); }
-      80%  { opacity: 1; transform: translateY(-40px) scale(1) rotate(8deg); }
-      100% { opacity: 0; transform: translateY(-80px) scale(0.7) rotate(0deg); }
-    }
-  `
-  document.head.appendChild(style)
-  keyframesInjected = true
 }

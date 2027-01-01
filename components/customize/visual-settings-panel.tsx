@@ -20,6 +20,7 @@ import { ChevronDown } from "lucide-react"
 import { AVAILABLE_EMOJIS, type ChosenEmoji } from "@/lib/sparkle-celebration"
 import { fetchLettersEarly } from "@/components/theme-loader"
 import { getPref, setPref, getPrefNumber } from "@/lib/prefs"
+import { CONFETTI_WHEN_STILL_KEY } from "@/lib/celebration-motion"
 import ColorCustomizer from "@/components/customize/color-customizer"
 import { ContrastCheckCard } from "@/components/customize/contrast-check-card"
 
@@ -79,6 +80,8 @@ export default function VisualSettingsPanel() {
   const [currentTheme, setCurrentTheme] = useState('theme-calm')
   const [currentFont, setCurrentFont] = useState('font-atkinson')
   const [animatedEffects, setAnimatedEffects] = useState(true)
+  const [confettiWhenStill, setConfettiWhenStill] = useState(false)
+  const [deviceHoldsStill, setDeviceHoldsStill] = useState(false)
   const [bounceIntensity, setBounceIntensity] = useState(10)
   const [textScale, setTextScale] = useState(100)
   const [confettiLevel, setConfettiLevel] = useState<'none' | 'low' | 'medium' | 'high'>('medium')
@@ -168,6 +171,8 @@ export default function VisualSettingsPanel() {
     const savedAnimations = getPref('chaos-animations') !== 'false'
     const savedIntensity = getPrefNumber('chaos-bounce-intensity', 10)
     const savedConfetti = (getPref('chaos-confetti-level') as any) || 'medium'
+    setConfettiWhenStill(getPref(CONFETTI_WHEN_STILL_KEY) === 'true')
+    setDeviceHoldsStill(Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches))
     const rawStyle = getPref('chaos-celebration-style')
     const savedStyle: 'sparkle' | 'survival' = rawStyle === 'survival' ? 'survival' : 'sparkle'
     const rawEmoji = getPref('chaos-celebration-emoji')
@@ -196,6 +201,9 @@ export default function VisualSettingsPanel() {
     if (!savedAnimations) document.body.classList.add('no-animations')
     else applyBounceIntensity(savedIntensity)
   }, [])
+
+  /** Anything that makes the app hold still: Static, the switch, or the device's own setting. */
+  const holdsStill = bounceIntensity === 0 || !animatedEffects || deviceHoldsStill
 
   // Name-only labels for the closed select triggers. Without children, Radix
   // SelectValue re-renders the ENTIRE selected item (name + description div),
@@ -288,6 +296,43 @@ export default function VisualSettingsPanel() {
             <span>Lively</span>
             <span>Full</span>
           </div>
+
+          {/* 🐧 Still boxes, flying penguins: "hold still" and "no confetti" are two different wishes, so they get
+              two buttons, right where somebody picks Static (Ren, 2027-01-01). No confetti until they say so. */}
+          {holdsStill && (
+            <div className="pt-3 border-t" role="group" aria-label="Confetti while everything holds still">
+              <p className="text-sm font-medium mb-2">While everything holds still:</p>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  { on: false, label: 'No confetti', emoji: '🚫' },
+                  { on: true, label: 'Confetti, please', emoji: '🐧' },
+                ] as const).map(opt => {
+                  const picked = (confettiWhenStill && confettiLevel !== 'none') === opt.on
+                  return (
+                    <Button
+                      key={opt.label}
+                      variant={picked ? 'default' : 'outline'}
+                      aria-pressed={picked}
+                      size="sm"
+                      className="h-auto py-2 flex flex-col"
+                      onClick={() => {
+                        setConfettiWhenStill(opt.on)
+                        setPref(CONFETTI_WHEN_STILL_KEY, opt.on.toString())
+                        // "Confetti, please" means it, even if confetti was switched off altogether before.
+                        if (opt.on && confettiLevel === 'none') {
+                          setConfettiLevel('medium')
+                          setPref('chaos-confetti-level', 'medium')
+                        }
+                      }}
+                    >
+                      <span>{opt.emoji}</span>
+                      <span className="text-xs">{opt.label}</span>
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
       </Section>
