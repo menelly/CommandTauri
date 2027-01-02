@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch"
 import { useConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Eye, LayoutGrid, Lock } from "lucide-react"
 import { useUser } from "@/lib/contexts/user-context"
+import { OwnButtons } from "./home-buttons-own"
 import { isDemoSession } from "@/lib/database/session-crypto"
 import type { ButtonSettings, ButtonSize, ButtonStatus } from "@/lib/widget/bridge"
 import {
@@ -26,10 +27,10 @@ import { LAVENDER_SKY, TAUPE, themeColours } from "@/lib/widget/button-colours"
 import { BUTTON_SOLID, cssGlass, GLASS_STEPS, glassStep, glassTint, PANEL_SOLID } from "@/lib/widget/glass"
 
 /** A tiny widget over a tiny wallpaper, so you can see what each step does before picking it. */
-function GlassPreview({ step, colours }: { step: number; colours: Record<string, number> }) {
-  const main = { backgroundColor: cssGlass(glassTint(colours.strong, step, 'main'), BUTTON_SOLID[step]) }
-  const other = { backgroundColor: cssGlass(glassTint(colours.soft, step, 'other'), BUTTON_SOLID[step]) }
-  const panel = step === 0 ? colours.back : glassTint(colours.strong, step, 'panel')
+function GlassPreview({ step, colours, dull }: { step: number; colours: Record<string, number>; dull: boolean }) {
+  const main = { backgroundColor: cssGlass(glassTint(colours.strong, step, 'main', dull), BUTTON_SOLID[step]) }
+  const other = { backgroundColor: cssGlass(glassTint(colours.soft, step, 'other', dull), BUTTON_SOLID[step]) }
+  const panel = step === 0 ? colours.back : glassTint(colours.strong, step, 'panel', dull)
   return (
     <span aria-hidden="true" className="h-12 w-20 shrink-0 rounded p-1"
       style={{ background: 'linear-gradient(115deg, #ffffff 0 30%, #f6b73c 30% 50%, #3aa17e 50% 72%, #1b2a4a 72%)' }}>
@@ -217,10 +218,12 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                     <label key={name} className="flex min-h-14 cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2">
                       <input type="radio" name="home-buttons-glass" value={step} checked={glassStep(clear) === step} onChange={() => change({ clear: step * 25 })} className="h-5 w-5 accent-primary" />
                       <span className="flex-1 font-medium">{name}</span>
-                      <GlassPreview step={step} colours={previewColours} />
+                      <GlassPreview step={step} colours={previewColours} dull={taupe} />
                     </label>
                   ))}
                 </fieldset>
+
+                {userPin && <OwnButtons pin={userPin} />}
 
                 <div className="grid grid-cols-3 gap-2">
                   {([['small', '2 by 2'], ['wide', '4 by 1'], ['large', '5 by 3']] as const).map(([size, cells]) => (

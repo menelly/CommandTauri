@@ -10,6 +10,7 @@
     "widget:allow-setup",
     "widget:allow-configure",
     "widget:allow-recolour",
+    "widget:allow-own",
     "widget:allow-show",
     "widget:allow-hide",
     "widget:allow-take",

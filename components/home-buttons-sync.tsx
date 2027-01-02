@@ -19,6 +19,9 @@ import {
 } from '@/lib/widget/home-buttons'
 import HomeButtonsQuestion from '@/components/home-buttons-question'
 import { SURVIVAL_CHANGED } from '@/lib/widget/changed'
+import { whereDoesItGo } from '@/lib/widget/own-buttons'
+import { hasUnsavedWords, watchForUnsavedWords } from '@/lib/unsaved-words'
+import { confirmAsync } from '@/components/ui/confirm-host'
 import { themeColours } from '@/lib/widget/button-colours'
 
 export default function HomeButtonsSync() {
@@ -61,9 +64,28 @@ export default function HomeButtonsSync() {
 
     const arrived = async () => {
       const { wanted } = await phone.session(true)
-      if (!gone && wanted === 'routines') router.push('/routines')
+      if (gone || !wanted) return
+      let href = '/routines'
+      const own = wanted.match(/^own-([123])$/)
+      if (own) {
+        const goes = await whereDoesItGo(userPin, Number(own[1]))
+        if (gone || goes.state === 'none') return // somebody else's button: just the app, as always
+        if (goes.state === 'gone') {
+          toast({ title: 'That button needs a new choice', description: 'What it opened is hidden or gone. You can pick again in Settings, Home screen buttons.', duration: 12000 })
+          href = '/'
+        } else href = goes.href
+      } else if (wanted !== 'routines') return
+      const here = window.location.pathname.replace(/(.)\/$/, '$1') + window.location.search
+      if (here === href) return
+      if (hasUnsavedWords() && !(await confirmAsync({
+        title: 'Leave this page?',
+        description: "You've typed something here that may not be saved yet.",
+        confirmText: 'Leave', cancelText: 'Stay here',
+      }))) return
+      if (!gone) router.push(href)
     }
 
+    const stopWatching = watchForUnsavedWords()
     void arrived().catch(() => {})
     quietly()
     const onLook = () => {
@@ -76,6 +98,7 @@ export default function HomeButtonsSync() {
     window.addEventListener(SURVIVAL_CHANGED, onChange)
     return () => {
       gone = true
+      stopWatching()
       document.removeEventListener('visibilitychange', onLook)
       window.removeEventListener('focus', onLook)
       window.removeEventListener(SURVIVAL_CHANGED, onChange)

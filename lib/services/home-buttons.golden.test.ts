@@ -59,12 +59,19 @@ import { closeDB, deleteProfile, getDB, initializeDatabase } from '../database/d
 import { exportAllData, importData } from '../database/migration-helper'
 import { loadSurvivalState, recordSurvival, todayKey, undoSurvival } from '../survival-check'
 import { loadTouchBase, saveTouchBase } from '../touch-base'
-import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge, type ShownCopy } from '../widget/bridge'
+import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge, type OwnButton, type ShownCopy } from '../widget/bridge'
 import {
   answerNumbersQuestion, changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, openNumbersQuestions, recolourHomeButtons, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
 } from '../widget/home-buttons'
 import { BUTTON_SOLID, GLASS_STEPS, glassStep, glassTint, PANEL_SOLID, type GlassPart } from '../widget/glass'
-import { readMailboxRow } from '../widget/mailbox-row'
+import { readMailboxRow, readPlaces } from '../widget/mailbox-row'
+import { HIDDEN_LIST_NAMES, OWN_PICTURES, ownButtonsNow, placesToChoose, removeOwnButton, setOwnButton, whereDoesItGo } from '../widget/own-buttons'
+import { hasUnsavedWords, watchForUnsavedWords } from '../unsaved-words'
+import { hideCustomTracker, unhideCustomTracker } from '../custom-trackers-hidden'
+import { createRoutine, deleteRoutine } from '../routines/routines-config'
+import { TRACKABLE_TRACKERS } from '../routines/trackable-registry'
+import { VISIBILITY_SECTIONS } from '../visibility-sections'
+import { setPref } from '../prefs'
 import { ENVELOPE_BYTES, loadPrivateKey, newMailboxId, newMailboxKeys, openTap } from '../widget/tap-envelope'
 import { contrast, LAVENDER_SKY, readableOr, TAUPE } from '../widget/button-colours'
 
@@ -79,7 +86,7 @@ function check(name: string, got: unknown, want: unknown = true) {
 }
 
 // ── the pretend phone ─────────────────────────────────────────────────────────
-interface Box { key: string; settings: ButtonSettings; taps: Map<string, string>; bad: Map<string, string>; shown: null | ShownCopy }
+interface Box { key: string; settings: ButtonSettings; taps: Map<string, string>; bad: Map<string, string>; shown: null | ShownCopy; slots: OwnButton[] }
 class PretendPhone implements HomeButtonsBridge {
   boxes = new Map<string, Box>()
   calls: string[] = []
@@ -89,10 +96,12 @@ class PretendPhone implements HomeButtonsBridge {
   async status(box: string) {
     this.go('status')
     const b = this.boxes.get(box)
-    return b ? { exists: true, show: b.settings.show, numbers: b.settings.numbers, look: b.settings.look, clear: b.settings.clear, style: b.settings.style, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
+    return b ? { exists: true, show: b.settings.show, numbers: b.settings.numbers, look: b.settings.look, clear: b.settings.clear, style: b.settings.style, slots: [...b.slots], placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
   }
-  async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null }) }
+  async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null, slots: [] }) }
   async configure(box: string, settings: ButtonSettings) { this.go('configure'); const b = this.boxes.get(box)!; b.settings = settings; if (!settings.show) b.shown = null }
+  heard: string[] = []
+  async own(box: string, slots: OwnButton[]) { this.go('own'); this.heard.push(JSON.stringify(slots)); this.boxes.get(box)!.slots = slots.map(s => ({ ...s })) }
   async recolour(box: string, colours: Record<string, number>) { this.go('recolour'); const b = this.boxes.get(box)!; b.settings = { ...b.settings, colours } }
   async show(box: string, copy: ShownCopy) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { ...copy, numbers: b.settings.numbers ? copy.numbers : null } }
   async hide() { this.go('hide'); for (const b of this.boxes.values()) b.shown = null }
@@ -514,9 +523,91 @@ async function main() {
   phone.boxes.clear() // records moved to a new phone, buttons stayed behind
   check('a new phone without the mailbox: off, and tidied up', [(await homeButtonsNow()).on, await readMailboxRow(getDB())], [false, null])
 
+  say('\n14b. Your own buttons')
+  await fresh()
+  await turnOnHomeButtons(SETTINGS)
+  const MINE = 'Purple teapot log', MINE_ID = 'zq-teapot-77', ROUTINE = 'Slow teapot morning'
+  await getDB().daily_data.add({ date: '2026-01-01', category: 'user', subcategory: 'custom-trackers', content: { trackers: [{ id: MINE_ID, name: MINE }] }, tags: [], metadata: { created_at: 'x', updated_at: 'x' } } as any)
+  const routine = createRoutine(PIN, { name: ROUTINE })!
+  const offered = (await placesToChoose(PIN)).flatMap(g => g.places.map(p => p.name))
+  check('it offers built-in trackers, their own, and routines', [offered.includes('Hydration'), offered.includes(MINE), offered.includes(ROUTINE)], [true, true, true])
+  check('nothing set up: nothing out there, nothing kept', [await ownButtonsNow(PIN), await readPlaces(getDB())], [[], {}])
+  await setOwnButton({ slot: 1, picture: 'star', word: '  Teal  ' }, { kind: 'tracker', id: 'hydration' })
+  await setOwnButton({ slot: 2, picture: 'paw', word: '' }, { kind: 'tracker', id: MINE_ID })
+  await setOwnButton({ slot: 3, picture: 'cup', word: 'a word that is far too long' }, { kind: 'routine', id: routine.id })
+  const [, outThere] = phone.only()
+  check('out there: a number, a picture, a word', outThere.slots, [{ slot: 1, picture: 'star', word: 'Teal' }, { slot: 2, picture: 'paw', word: '' }, { slot: 3, picture: 'cup', word: 'a word that is' }])
+  const told14 = phone.heard.join() + JSON.stringify([...phone.boxes].map(([b, v]) => [b, v.settings, v.slots]))
+  check('no name or id of a tracker or routine was ever said to the phone', ['hydration', 'Hydration', MINE, MINE_ID, ROUTINE, routine.id, 'tracker', 'routine', 'href'].filter(s => told14.includes(s)), [])
+  check('each one opens the right page', [(await whereDoesItGo(PIN, 1) as any).href, (await whereDoesItGo(PIN, 2) as any).href, (await whereDoesItGo(PIN, 3) as any).href],
+    ['/hydration', `/custom-tracker?id=${MINE_ID}`, `/routines/run?id=${routine.id}`])
+  const file14 = await exportAllData(PIN)
+  check('a backup or a sync does not carry it', [file14.includes('home-buttons'), file14.includes('"kind"')], [false, false])
+  hideCustomTracker(MINE_ID, PIN)
+  setPref('chaos-choice-hidden-trackers', JSON.stringify(['hydration']))
+  deleteRoutine(PIN, routine.id)
+  check('hidden or deleted: it needs a new choice, in Settings and when pressed', [(await ownButtonsNow(PIN)).map(b => b.opens.state), await whereDoesItGo(PIN, 1)], [['gone', 'gone', 'gone'], { state: 'gone' }])
+  const offered2 = (await placesToChoose(PIN)).flatMap(g => g.places.map(p => p.name))
+  check("and isn't offered", [offered2.includes('Hydration'), offered2.includes(MINE), offered2.includes(ROUTINE)], [false, false, false])
+  unhideCustomTracker(MINE_ID, PIN)
+  setPref('chaos-choice-hidden-trackers', '[]')
+  check('shown again: works again', (await ownButtonsNow(PIN)).map(b => b.opens.state), ['ok', 'ok', 'gone'])
+  const ids = new Set([...VISIBILITY_SECTIONS.flatMap(s => s.trackers.map(t => t.id)), 'medications', 'work-disability'])
+  const NO_LIST = ['diabetes', 'thyroid', 'adrenal', 'journal', 'lines-tubes', 'command-zone'] // can't be hidden one by one
+  check('every tracker is known to the "hide it" lists', TRACKABLE_TRACKERS.map(t => t.id).filter(id => !NO_LIST.includes(id) && !ids.has(HIDDEN_LIST_NAMES[id] ?? id)), [])
+  await changeHomeButtons(PIN, { ...SETTINGS, clear: 50 })
+  check('another setting leaves them alone', phone.only()[1].slots.length, 3)
+  phone.broken.add('own')
+  check("if the phone won't take it, the old choice stays", [await threw(() => setOwnButton({ slot: 1, picture: 'sun', word: '' }, { kind: 'tracker', id: 'sleep' })), (await readPlaces(getDB()))[1]], [true, { kind: 'tracker', id: 'hydration' }])
+  phone.broken.clear()
+  check('a picture that is not in the set is refused', await threw(() => setOwnButton({ slot: 1, picture: 'pill', word: '' }, { kind: 'tracker', id: 'sleep' })))
+  await removeOwnButton(2)
+  check('removed: gone from both sides', [phone.only()[1].slots.map(s => s.slot), Object.keys(await readPlaces(getDB()))], [[1, 3], ['1', '3']])
+  lock(); await unlock(OTHER)
+  check("somebody else unlocks: nothing, never the first person's place", [await whereDoesItGo(OTHER, 1), await ownButtonsNow(OTHER)], [{ state: 'none' }, []])
+  await turnOnHomeButtons(SETTINGS)
+  await setOwnButton({ slot: 1, picture: 'moon', word: '' }, { kind: 'tracker', id: 'sleep' })
+  check('...or their own', (await whereDoesItGo(OTHER, 1) as any).href, '/sleep')
+  lock(); await unlock(PIN)
+  check("the first person's is still theirs", (await whereDoesItGo(PIN, 1) as any).href, '/hydration')
+  await turnOffHomeButtons(PIN)
+  check('switched off: every trace is gone', [(await getDB().daily_data.toArray()).filter(x => String(x.subcategory).startsWith('home-buttons')).length, await whereDoesItGo(PIN, 1)], [0, { state: 'none' }])
+  const kotlinOwn = readFileSync('src-tauri/android-widget/java/com/chaoscascade/command/widget/OwnButtons.kt', 'utf8')
+  check('the widget has the same pictures', [...kotlinOwn.matchAll(/"(\w+)" to R\.drawable\.hb_pic_(\w+)/g)].map(m => m[1] === m[2] && m[1]), [...OWN_PICTURES])
+
+  say('\n14c. Half-typed words')
+  const heard: Record<string, (e: any) => void> = {}
+  const page = { addEventListener: (t: string, f: any) => { heard[t] = f }, removeEventListener: () => {} } as any
+  const stop = watchForUnsavedWords(page)
+  const note14: any = { tagName: 'TEXTAREA', value: '', isConnected: true }, pin14: any = { tagName: 'INPUT', type: 'password', value: '', isConnected: true }, slide14: any = { tagName: 'INPUT', type: 'range', value: '0', isConnected: true }
+  for (const f of [note14, pin14]) heard.focusin({ target: f })
+  check('looking at a field is not typing', hasUnsavedWords(), false)
+  pin14.value = '1234'
+  check('a PIN box never counts', hasUnsavedWords(), false)
+  note14.value = 'made-up wor'
+  check('half a word counts', hasUnsavedWords(), true)
+  note14.value = ''
+  check('cleared after saving: nothing to lose', hasUnsavedWords(), false)
+  heard.pointerdown({ target: slide14 }); slide14.value = '4'
+  check('a moved slider counts too', hasUnsavedWords(), true)
+  slide14.isConnected = false
+  check("a form that's gone doesn't", hasUnsavedWords(), false)
+  const journal14: any = { tagName: 'DIV', innerHTML: '<p>before</p>', isConnected: true }
+  journal14.closest = () => journal14
+  heard.pointerdown({ target: { tagName: 'P', closest: () => journal14 } })
+  check('opening a journal page is not writing', hasUnsavedWords(), false)
+  journal14.innerHTML = '<p>before and a half-typed made-up sent</p>'
+  check('a journal page (rich text, not a form field) counts', hasUnsavedWords(), true)
+  journal14.innerHTML = '<p>before</p>'
+  heard.pointerdown({ target: { tagName: 'BUTTON', closest: () => null } })
+  check('pressing a button is not writing', hasUnsavedWords(), false)
+  note14.value = 'x'; stop()
+  check('after logging out, nothing is remembered', hasUnsavedWords(), false)
+
   say('\n15. The sample profile')
   lock(); await unlock('1111')
-  check('can never have them', [homeButtonsPossible(), await threw(() => turnOnHomeButtons(SETTINGS)), phone.boxes.size], [false, true, 0])
+  const boxes15 = phone.boxes.size
+  check('can never have them', [homeButtonsPossible(), await threw(() => turnOnHomeButtons(SETTINGS)), phone.boxes.size - boxes15], [false, true, 0])
   lock()
 
   say('\n16. Sealed by the real Kotlin code (src-tauri/android-widget)')
@@ -565,7 +656,7 @@ async function main() {
     for (const colour of colours) for (const part of PARTS) {
       let before = part === 'words' ? 99 : 21 / contrast(0xffffffff, colour) // starting from Solid itself
       for (let step = 1; step < 5; step++) {
-        const tint = glassTint(colour, step, part)
+        const tint = glassTint(colour, step, part, name.startsWith('taupe'))
         for (const wall of [0xffffffff, 0xff000000, 0xffffee00]) worst.push(contrast(0xffffffff, over(tint, BUTTON_SOLID[step], wall)))
         const light = 21 / contrast(0xffffffff, tint)
         if (light > before + 1e-9) brighter++
@@ -580,7 +671,9 @@ async function main() {
   check('the answers below come from the Glass.kt that is here now (if not: node scripts/widget-crosscheck.mjs)', nodeCrypto.createHash('sha256').update(glassSource).digest('hex'),
     JSON.parse(readFileSync('lib/widget/kotlin-sealed.fixture.json', 'utf8')).glassBy)
   const kotlinSays = (JSON.parse(readFileSync('lib/widget/kotlin-sealed.fixture.json', 'utf8')).glass as string[]).map(l => l.split(' '))
-  check('the widget and the preview make the same colours', [kotlinSays.length, kotlinSays.filter(([c, part, step, out]) => glassTint(parseInt(c, 16), +step, part as GlassPart) !== parseInt(out, 16))], [300, []])
+  check('the widget and the preview make the same colours', [kotlinSays.length, kotlinSays.filter(([c, part, step, out, dull]) => glassTint(parseInt(c, 16), +step, part as GlassPart, dull === 'true') !== parseInt(out, 16))], [600, []])
+  const loud = (c: number) => { const v = [16, 8, 0].map(s => (c >>> s) & 255); return (Math.max(...v) - Math.min(...v)) / Math.max(...v) }
+  check('Taupe stays dull', [TAUPE.light.strong, TAUPE.dark.strong].map(c => loud(glassTint(c, 1, 'main', true)) < 0.5), [true, true])
 
   check('nothing chosen yet means: plain, hidden, solid, own theme', settingsOf(null, {}), SETTINGS)
   check('a choice is kept', settingsOf({ exists: true, style: 'taupe-auto', look: 'unicorn', show: true, clear: 50 }, {}), { look: 'unicorn', show: true, numbers: false, clear: 50, style: 'taupe-auto', colours: {} })

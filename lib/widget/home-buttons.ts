@@ -25,7 +25,7 @@ import {
 import { fileHomeScreenNumbers, numbersFor, writeHomeScreenNumbers } from '../touch-base'
 import { homeButtons, type ButtonSettings, type ButtonSize, type ButtonStatus, type ButtonStyle } from './bridge'
 import {
-  forgetMailboxRow, readMailboxRow, readQuestions, saveMailboxRow, saveQuestions, type MailboxRow, type WaitingPick,
+  forgetMailboxRow, readMailboxRow, readQuestions, saveMailboxRow, savePlaces, saveQuestions, type MailboxRow, type WaitingPick,
 } from './mailbox-row'
 import { removeLeftoverMailboxes } from './leftovers'
 import { loadPrivateKey, newMailboxId, newMailboxKeys, openTap, type Tap } from './tap-envelope'
@@ -57,7 +57,7 @@ export async function homeButtonsNow(): Promise<ButtonsNow> {
   const row = await readMailboxRow(db)
   if (!row) return { on: false, status: null }
   const status = await phone.status(row.box)
-  if (!status.exists) { await forgetMailboxRow(db); return { on: false, status: null } }
+  if (!status.exists) { await savePlaces(db, {}); await forgetMailboxRow(db); return { on: false, status: null } }
   return { on: true, status }
 }
 
@@ -98,6 +98,7 @@ export async function turnOffHomeButtons(pin: string | null, anyway = false): Pr
     if (left) return { left }
   }
   await phone.remove(row.box)
+  await savePlaces(db, {})
   await forgetMailboxRow(db)
   return { left: 0 }
 }

@@ -35,7 +35,14 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
     /** Did the person come in through the Routines button? Remember it until they're past the PIN. */
     private fun notice(intent: Intent?) {
         val again = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        AppState.wanted = if (intent?.action == HomeButtons.ROUTINES && !again) "routines" else null
+        val action = intent?.action
+        val own = action?.takeIf { it.startsWith(HomeButtons.OWN) }?.removePrefix(HomeButtons.OWN)?.toIntOrNull()
+        AppState.wanted = when {
+            again -> null
+            action == HomeButtons.ROUTINES -> "routines"
+            own != null && own in 1..OwnButton.MOST -> "own-$own" // only the number: nobody out here knows more
+            else -> null
+        }
     }
 
     /** The error text is ours and plain: no file names, no ids. */
@@ -67,6 +74,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
             val s = boxes.settings(box)
             JSObject().put("exists", true).put("show", s.optBoolean("show", false)).put("numbers", s.optBoolean("numbers", false)).put("look", s.optString("look", "plain"))
                 .put("clear", s.optInt("clear", 0)).put("style", s.optString("style", "theme"))
+                .put("slots", OwnButton.write(OwnButton.read(s.optJSONArray("slots"))))
                 .put("placed", HomeButtons.placed(activity, box)).put("waiting", boxes.waiting(box).size)
                 .put("unreadable", boxes.unreadable(box))
         }
@@ -94,8 +102,19 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
     fun configure(invoke: Invoke) = answer(invoke) {
         val box = box(invoke)
         require(boxes.exists(box))
-        boxes.saveSettings(box, settings(invoke.getArgs()))
+        // Their own buttons have their own door (ownButtons), so they're carried over, never changed here.
+        boxes.saveSettings(box, settings(invoke.getArgs()).put("slots", OwnButton.write(OwnButton.read(boxes.settings(box).optJSONArray("slots")))))
         HomeButtons.switchParts(activity, true) // an app update may have brought a new size along
+        HomeButtons.drawAll(activity)
+        null
+    }
+
+    /** Their own buttons: number, picture, word. Anything else that might be sent along is dropped. */
+    @Command
+    fun own(invoke: Invoke) = answer(invoke) {
+        val box = box(invoke)
+        require(boxes.exists(box))
+        boxes.saveSettings(box, boxes.settings(box).put("slots", OwnButton.write(OwnButton.read(invoke.getArgs().optJSONArray("slots")))))
         HomeButtons.drawAll(activity)
         null
     }

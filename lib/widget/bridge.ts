@@ -31,6 +31,7 @@ export interface ButtonStatus {
   look?: string
   clear?: number
   style?: string
+  slots?: OwnButton[]
   /** how many button sets are on the home screen */
   placed?: number
   /** sealed taps waiting to be filed */
@@ -40,6 +41,8 @@ export interface ButtonStatus {
 }
 /** What the home screen may show, when the person chose that. */
 export interface ShownCopy { count: number; day: string; numbers: { day: string; body: number; mind: number } | null }
+/** All the home screen knows about somebody's own button. Not what it opens: that stays in the database. */
+export interface OwnButton { slot: 1 | 2 | 3; picture: string; word: string }
 export type ButtonSize = 'small' | 'wide' | 'large'
 export interface SealedTap { name: string; envelope: string }
 
@@ -48,6 +51,8 @@ export interface HomeButtonsBridge {
   status(box: string): Promise<ButtonStatus>
   setup(box: string, key: string, settings: ButtonSettings): Promise<void>
   configure(box: string, settings: ButtonSettings): Promise<void>
+  /** Number, picture and word of their own buttons. The whole list, each time. */
+  own(box: string, slots: OwnButton[]): Promise<void>
   /** Only the colours. So a theme refresh can never write an old choice back over a new one. */
   recolour(box: string, colours: Record<string, number>): Promise<void>
   show(box: string, copy: ShownCopy): Promise<void>
@@ -70,6 +75,7 @@ const android: HomeButtonsBridge = {
   status: box => call('status', { box }),
   setup: (box, key, settings) => call('setup', { box, key, ...settings }),
   configure: (box, settings) => call('configure', { box, ...settings }),
+  own: (box, slots) => call('own', { box, slots: slots.map(({ slot, picture, word }) => ({ slot, picture, word })) }),
   recolour: (box, colours) => call('recolour', { box, colours }),
   show: (box, copy) => call('show', { box, ...copy }),
   hide: () => call('hide', {}),

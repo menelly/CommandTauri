@@ -16,7 +16,7 @@
  *   - route:       /custom-tracker?id=${id}
  */
 
-import type { DailyDataRecord } from '@/lib/database/dexie-db'
+import type { DailyDataRecord } from '../database/dexie-db' // relative, so the plain-node golden tests can load this
 import { TRACKABLE_TRACKERS, type TrackableTracker } from './trackable-registry'
 
 type GetAllCategoryData = (category: string) => Promise<DailyDataRecord[]>

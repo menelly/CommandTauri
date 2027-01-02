@@ -47,19 +47,19 @@ object Glass {
     private fun whiteWords(r: IntArray, solid: Int): Double =
         1.05 / (light(IntArray(3) { (r[it] * (solid / 255.0) + 255 * (1 - solid / 255.0)).roundToInt() }) + 0.05)
 
-    /** The colour itself, without the milk: pale blue becomes blue. As strong as it goes. */
-    private fun pure(c: Int): IntArray {
+    /** The colour itself, without the milk: pale blue becomes blue. As strong as it goes. `dull` (Taupe) leaves more milk in. */
+    private fun pure(c: Int, dull: Boolean = false): IntArray {
         val r = split(c)
-        val milk = r.min() * 0.85
+        val milk = r.min() * (if (dull) 0.4 else 0.85)
         val rest = DoubleArray(3) { r[it] - milk }
         val most = rest.max()
         return if (most <= 0.0) intArrayOf(255, 255, 255) else IntArray(3) { (rest[it] * 255 / most).roundToInt() }
     }
 
     /** The darkened colour for one part at one step. How solid it is comes from BUTTON or PANEL. */
-    fun tint(colour: Int, step: Int, part: Part): Int {
+    fun tint(colour: Int, step: Int, part: Part, dull: Boolean = false): Int {
         if (step == 0) return colour
-        val full = pure(colour)
+        val full = pure(colour, dull)
         val most = minOf(LIGHT.getValue(part)[step], light(split(colour))) // never brighter than it was when solid
         for (k in 128 downTo 0) {
             val r = IntArray(3) { (full[it] * k / 128.0).roundToInt() }

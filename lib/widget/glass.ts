@@ -31,17 +31,18 @@ const light = (rgb: number[]) => {
 const whiteWords = (rgb: number[], solid: number) =>
   1.05 / (light(rgb.map(v => Math.round(v * (solid / 255) + 255 * (1 - solid / 255)))) + 0.05)
 
-function pure(c: number): number[] {
+function pure(c: number, dull: boolean): number[] {
   const rgb = split(c)
-  const milk = Math.min(...rgb) * 0.85
+  const milk = Math.min(...rgb) * (dull ? 0.4 : 0.85)
   const rest = rgb.map(v => v - milk)
   const most = Math.max(...rest)
   return most <= 0 ? [255, 255, 255] : rest.map(v => Math.round((v * 255) / most))
 }
 
-export function glassTint(colour: number, step: number, part: GlassPart): number {
+/** `dull` is for Taupe: it keeps its quiet browns instead of turning caramel. */
+export function glassTint(colour: number, step: number, part: GlassPart, dull = false): number {
   if (step === 0) return colour
-  const full = pure(colour)
+  const full = pure(colour, dull)
   const most = Math.min(LIGHT[part][step], light(split(colour))) // never brighter than it was when solid
   for (let k = 128; k >= 0; k--) {
     const rgb = full.map(v => Math.round((v * k) / 128))

@@ -22,9 +22,9 @@ class GlassTest {
         assumeTrue("run me through scripts/widget-crosscheck.mjs", dir != null)
         val lines = File(dir, "colours").readLines().filter { it.isNotBlank() }.flatMap { hex ->
             val c = hex.toLong(16).toInt()
-            Glass.Part.entries.flatMap { part -> (0..4).map { step ->
-                "$hex ${part.name.lowercase()} $step %08x".format(Glass.tint(c, step, part))
-            } }
+            listOf(false, true).flatMap { dull -> Glass.Part.entries.flatMap { part -> (0..4).map { step ->
+                "$hex ${part.name.lowercase()} $step %08x $dull".format(Glass.tint(c, step, part, dull))
+            } } }
         }
         File(dir, "glass").writeText(lines.joinToString("\n"))
     }
