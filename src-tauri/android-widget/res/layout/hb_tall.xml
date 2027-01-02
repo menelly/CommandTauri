@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 🔘 The taller shape, about 2 by 2. Filled in by HomeButtons.kt. -->
+<!-- Text sizes are set by Look.fit() in HomeButtons.kt: the biggest at which every whole word fits. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:id="@android:id/background">
     <ImageView android:id="@+id/hb_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_card" android:importantForAccessibility="no" />
   <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="6dp">
@@ -7,30 +8,30 @@
         <ImageView android:id="@+id/hb_big_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_round" android:importantForAccessibility="no" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp" android:importantForAccessibility="noHideDescendants">
         <ImageView android:id="@+id/hb_big_picture" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2" android:scaleType="fitCenter" android:src="@drawable/hb_unicorn" android:visibility="gone" android:importantForAccessibility="no" />
-        <TextView android:id="@+id/hb_big_text" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:maxLines="5" android:textStyle="bold" android:textSize="16sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="20sp"  />
+        <TextView android:id="@+id/hb_big_text" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:textStyle="bold" android:textSize="16sp"  />
         </LinearLayout>
     </FrameLayout>
     <FrameLayout android:id="@+id/hb_words" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:visibility="gone">
         <ImageView android:id="@+id/hb_words_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_round" android:importantForAccessibility="no" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp">
         <ImageView android:id="@+id/hb_words_picture" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2" android:scaleType="fitCenter" android:src="@drawable/hb_unicorn" android:visibility="gone" android:importantForAccessibility="no" />
-        <TextView android:id="@+id/hb_words_text" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:maxLines="5" android:textStyle="bold" android:textSize="16sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="20sp" android:accessibilityLiveRegion="polite" />
+        <TextView android:id="@+id/hb_words_text" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:textStyle="bold" android:textSize="16sp" android:accessibilityLiveRegion="polite" />
         </LinearLayout>
     </FrameLayout>
    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:orientation="horizontal">
     <FrameLayout android:id="@+id/hb_b2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="3dp" android:minHeight="48dp" android:clickable="true" android:focusable="true">
         <ImageView android:id="@+id/hb_b2_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_round" android:importantForAccessibility="no" />
-        <TextView android:id="@+id/hb_b2_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:maxLines="2" android:textStyle="bold" android:textSize="15sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="18sp" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/hb_b2_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:textStyle="bold" android:textSize="15sp" android:importantForAccessibility="no" />
     </FrameLayout>
     <FrameLayout android:id="@+id/hb_b3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="3dp" android:minHeight="48dp" android:clickable="true" android:focusable="true">
         <ImageView android:id="@+id/hb_b3_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_round" android:importantForAccessibility="no" />
-        <TextView android:id="@+id/hb_b3_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:maxLines="2" android:textStyle="bold" android:textSize="15sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="18sp" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/hb_b3_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:textStyle="bold" android:textSize="15sp" android:importantForAccessibility="no" />
     </FrameLayout>
    </LinearLayout>
    <LinearLayout android:id="@+id/hb_last_row" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:orientation="horizontal" android:visibility="gone">
     <FrameLayout android:id="@+id/hb_b4" android:layout_width="match_parent" android:layout_height="match_parent" android:minHeight="48dp" android:clickable="true" android:focusable="true">
         <ImageView android:id="@+id/hb_b4_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/hb_round" android:importantForAccessibility="no" />
-        <TextView android:id="@+id/hb_b4_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:maxLines="2" android:textStyle="bold" android:textSize="15sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="18sp" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/hb_b4_text" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="4dp" android:paddingEnd="4dp" android:gravity="center" android:textStyle="bold" android:textSize="15sp" android:importantForAccessibility="no" />
     </FrameLayout>
    </LinearLayout>
   </LinearLayout>

@@ -27,6 +27,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,6 +36,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.util.TypedValue
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.RemoteViews
@@ -249,7 +254,13 @@ object HomeButtons {
         val boxes = Mailboxes(context)
         val box = boxes.owner(id)?.takeIf { boxes.exists(it) }
         val settings = box?.let { boxes.settings(it) }
-        val look = Look(v, settings?.optJSONObject("colours"))
+        val stage = stage(id)
+        val columns = when {
+            box == null || stage is Stage.Message -> 1
+            stage is Stage.Number -> 3
+            else -> 2
+        }
+        val look = Look(context, v, settings?.optJSONObject("colours"), Room(context, shape, options, columns))
 
         for (each in listOf(R.id.hb_big, R.id.hb_words, R.id.hb_b2, R.id.hb_b3, R.id.hb_b4)) v.setViewVisibility(each, View.GONE)
         if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.GONE)
@@ -281,7 +292,7 @@ object HomeButtons {
             if (shape == Shape.LARGE) last(text, spoken, strong, action) // there's room to stack the two
             else look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, text, spoken, strong, tap(action))
 
-        when (val stage = stage(id)) {
+        when (stage) {
             null -> {
                 val shown = boxes.shown(box)
                 val lines = ArrayList<String>()
@@ -289,7 +300,7 @@ object HomeButtons {
                 val name = if (friendly) "I survived today" else "Check in"
                 val doneDay = shown?.day?.let { weekday(it) }
                 if (doneDay != null) { lines += "✓\u00A0$doneDay"; spoken += "$doneDay is checked" }
-                else { lines += name; spoken += name }
+                else { lines += if (friendly) "☐\u00A0$name" else name; spoken += name } // an empty box: not checked yet
                 if (shown != null) {
                     val days = (if (shown.count == 1) "1\u00A0day" else "${shown.count}\u00A0days") + (if (friendly) " survived" else "")
                     lines += days; spoken += days
@@ -361,7 +372,7 @@ object HomeButtons {
     }
 
     /** The person's own theme colours (sent by the app), or Nova's Lavender Sky. */
-    private class Look(val v: RemoteViews, colours: org.json.JSONObject?) {
+    private class Look(val context: Context, val v: RemoteViews, colours: org.json.JSONObject?, val room: Room) {
         private val saved = colours ?: org.json.JSONObject()
         private fun colour(name: String, otherwise: Long) = saved.optLong(name, otherwise).toInt()
         val back = colour("back", 0xFF171221)
@@ -377,21 +388,65 @@ object HomeButtons {
             v.setTextColor(R.id.hb_words_text, ink)
             v.setInt(R.id.hb_words_back, "setColorFilter", back) // its own backing, whatever the card does
             v.setViewVisibility(R.id.hb_words_picture, if (picture) View.VISIBLE else View.GONE)
+            fit(R.id.hb_words_text, text, room.big(picture), room.bigText)
         }
         fun big(text: String, spoken: String, picture: Boolean, tap: PendingIntent) {
             button(R.id.hb_big, R.id.hb_big_back, R.id.hb_big_text, text, spoken, true, tap)
             v.setViewVisibility(R.id.hb_big_picture, if (picture) View.VISIBLE else View.GONE)
+            fit(R.id.hb_big_text, text, room.big(picture), room.bigText)
         }
         fun button(area: Int, back: Int, label: Int, text: String, spoken: String, strongly: Boolean, tap: PendingIntent) {
             v.setViewVisibility(area, View.VISIBLE)
             v.setInt(back, "setColorFilter", if (strongly) strong else soft)
             v.setTextViewText(label, text)
             v.setTextColor(label, if (strongly) strongInk else softInk)
-            // One word gets one line and shrinks to fit, so it never breaks in the middle ("Routine-s").
-            if (label != R.id.hb_big_text) v.setInt(label, "setMaxLines", if (' ' in text) 2 else 1)
+            if (area != R.id.hb_big) fit(label, text, room.button(area), if (text.length == 1) 32f else if (room.shape == Shape.LARGE) 24f else 20f)
             v.setContentDescription(area, spoken)
             v.setOnClickPendingIntent(area, tap)
         }
+    }
+
+    /**
+     * How much room the text has, in dp, from the same numbers as the layouts in res/layout.
+     * `columns` = how many buttons are showing next to the big area.
+     */
+    private class Room(context: Context, val shape: Shape, options: Bundle, val columns: Int) {
+        private val upright = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        private val w = options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+            .let { if (it > 0) it else when (shape) { Shape.TALL -> 140; Shape.WIDE -> 270; Shape.LARGE -> 340 } } - if (shape == Shape.LARGE) 16f else 12f
+        private val h = options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            .let { if (it > 0) it else when (shape) { Shape.TALL -> 160; Shape.WIDE -> 72; Shape.LARGE -> 170 } } - if (shape == Shape.LARGE) 16f else 12f
+        private val one = (w - 6 * columns) / (1.6f + columns) // WIDE: the width of one small button
+        private val side = (w - 8) / 2.5f                      // LARGE: the width of the right-hand side
+        val bigText = if (shape == Shape.LARGE) 30f else 20f
+
+        fun big(picture: Boolean): Pair<Float, Float> = when (shape) {
+            Shape.TALL -> Pair(w - 8, (h - (if (columns == 3) 108 else 54) - 8) / (if (picture) 2.2f else 1f))
+            Shape.WIDE -> Pair(1.6f * one - 8 - (if (picture) 40 else 0), h - 8)
+            Shape.LARGE -> Pair(1.5f * side - 16 - (if (picture) 72 else 0), h - 16)
+        }
+        fun button(area: Int): Pair<Float, Float> = when (shape) {
+            Shape.TALL -> Pair((if (area == R.id.hb_b4 || columns == 1) w else (w - 6) / 2) - 8, 46f)
+            Shape.WIDE -> Pair(one - 8, h - 2)
+            Shape.LARGE -> Pair((if (columns == 3 && area != R.id.hb_b4) (side - 8) / 2 else side) - 8, (h - 8) / 2 - 2)
+        }
+    }
+
+    /**
+     * The biggest text at which every WHOLE word fits, up to `most` times the person's own font size.
+     * (Android's automatic sizing cuts words in half: "Routin", "su-rvived".)
+     */
+    private fun Look.fit(view: Int, text: String, room: Pair<Float, Float>, most: Float) {
+        val paint = TextPaint().apply { typeface = Typeface.DEFAULT_BOLD }
+        val wide = (room.first * 0.95f).coerceAtLeast(20f) // a little slack: phones have their own fonts
+        var size = (most * context.resources.configuration.fontScale).coerceAtMost(48f)
+        while (size > 9f) {
+            paint.textSize = size
+            val tallEnough = StaticLayout.Builder.obtain(text, 0, text.length, paint, wide.toInt()).build().height <= room.second * 0.92f
+            if (tallEnough && text.split(' ', '\n').all { paint.measureText(it) <= wide }) break
+            size -= 0.5f
+        }
+        v.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_DIP, size)
     }
 
     // ── the plumbing ─────────────────────────────────────────────────────────────────
