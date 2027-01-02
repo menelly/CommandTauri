@@ -32,7 +32,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onNewIntent(intent: Intent) = notice(intent)
 
-    /** Did the person come in through the Routines button? Remember it until they're past the PIN. */
+    /** Did the person come in through the Routines button, one of their own, or the pencil? Remember it until they're past the PIN. */
     private fun notice(intent: Intent?) {
         val again = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val action = intent?.action
@@ -40,6 +40,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         AppState.wanted = when {
             again -> null
             action == HomeButtons.ROUTINES -> "routines"
+            action == HomeButtons.SETTINGS -> "settings"
             own != null && own in 1..OwnButton.MOST -> "own-$own" // only the number: nobody out here knows more
             else -> null
         }

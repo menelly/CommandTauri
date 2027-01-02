@@ -51,4 +51,6 @@ for (const part of ['SmallButtons', 'WideButtons', 'LargeButtons', 'ButtonsRecei
   if (!tag) fail(`AndroidManifest.xml has no ${part}. Restore it from git.`)
   if (!/enabled="false"/.test(tag) || !/exported="false"/.test(tag)) fail(`${part} must be enabled="false" and exported="false" in AndroidManifest.xml.`)
 }
+const pencil = manifest.match(/<activity[^>]*"\.widget\.SettingsDoor"[^>]*>/)?.[0]
+if (!pencil || !/enabled="false"/.test(pencil)) fail('AndroidManifest.xml needs SettingsDoor, switched off (enabled="false"). Restore it from git.')
 console.log(`✅ install-android-widget: ${jobs.length} files in place, all parts switched off until asked for.`)

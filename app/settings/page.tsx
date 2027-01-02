@@ -47,6 +47,7 @@ import { UpdateCheckModal } from "./update-check-modal"
 import { AutoLockModal } from "./auto-lock-modal"
 import { AiAccessModal } from "./ai-access-modal"
 import { HomeButtonsModal } from "./home-buttons-modal"
+import { OPEN_HOME_BUTTONS } from "@/lib/widget/changed"
 import { homeButtons } from "@/lib/widget/bridge"
 import { useIsMobilePlatform } from "@/lib/platform"
 
@@ -73,6 +74,9 @@ export default function SettingsPage() {
     if (typeof window === 'undefined') return
     const section = new URLSearchParams(window.location.search).get('section')
     if (section) setActiveModal(section)
+    const fromPencil = () => setActiveModal('homebuttons')
+    window.addEventListener(OPEN_HOME_BUTTONS, fromPencil)
+    return () => window.removeEventListener(OPEN_HOME_BUTTONS, fromPencil)
   }, [])
 
   // Settings categories with their modal components

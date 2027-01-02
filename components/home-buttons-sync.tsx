@@ -18,7 +18,7 @@ import {
   answerNumbersQuestion, openNumbersQuestions, recolourHomeButtons, syncHomeButtons, type NumbersQuestion,
 } from '@/lib/widget/home-buttons'
 import HomeButtonsQuestion from '@/components/home-buttons-question'
-import { SURVIVAL_CHANGED } from '@/lib/widget/changed'
+import { OPEN_HOME_BUTTONS, SURVIVAL_CHANGED } from '@/lib/widget/changed'
 import { whereDoesItGo } from '@/lib/widget/own-buttons'
 import { hasUnsavedWords, watchForUnsavedWords } from '@/lib/unsaved-words'
 import { confirmAsync } from '@/components/ui/confirm-host'
@@ -74,6 +74,9 @@ export default function HomeButtonsSync() {
           toast({ title: 'That button needs a new choice', description: 'What it opened is hidden or gone. You can pick again in Settings, Home screen buttons.', duration: 12000 })
           href = '/'
         } else href = goes.href
+      } else if (wanted === 'settings') {
+        href = '/settings?section=homebuttons'
+        if (window.location.pathname.startsWith('/settings')) { window.dispatchEvent(new Event(OPEN_HOME_BUTTONS)); return }
       } else if (wanted !== 'routines') return
       const here = window.location.pathname.replace(/(.)\/$/, '$1') + window.location.search
       if (here === href) return

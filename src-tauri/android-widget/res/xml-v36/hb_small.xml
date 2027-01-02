@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 16 offers every widget to the lock screen unless it says not_keyguard. This one says it. -->
+<!-- ✏️ Android 12 and up: press and hold the widget and its settings are one tap away. Only from 12 on, because
+     older phones would open those settings every time somebody ADDS a widget. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.chaoscascade.command.widget.SettingsDoor"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:minWidth="110dp" android:minHeight="110dp" android:targetCellWidth="2" android:targetCellHeight="2" android:minResizeWidth="110dp" android:minResizeHeight="110dp"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/hb_tall"

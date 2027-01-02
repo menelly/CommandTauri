@@ -91,6 +91,13 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/hb_large" />
         </receiver>
+        <!-- ✏️ the pencil on a press-and-hold. Exported because some home screens open it themselves; all it does is open the app at its PIN. -->
+        <activity android:name=".widget.SettingsDoor" android:enabled="false" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <receiver android:name=".widget.ButtonsReceiver" android:enabled="false" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />

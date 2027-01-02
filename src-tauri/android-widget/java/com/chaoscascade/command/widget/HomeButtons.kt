@@ -102,6 +102,7 @@ object HomeButtons {
     const val PLACED = "com.chaoscascade.command.widget.PLACED"
     const val REDRAW = "com.chaoscascade.command.widget.REDRAW"
     const val ROUTINES = "com.chaoscascade.command.widget.ROUTINES"
+    const val SETTINGS = "com.chaoscascade.command.widget.SETTINGS" // the pencil (SettingsDoor)
     /** ...1, ...2 or ...3. Only the number: the app looks up what it opens, after the PIN. */
     const val OWN = "com.chaoscascade.command.widget.OWN_"
 
@@ -669,7 +670,7 @@ object HomeButtons {
 
     private val SIZES = mapOf(
         "small" to SmallButtons::class.java, "wide" to WideButtons::class.java, "large" to LargeButtons::class.java)
-    private val PARTS = SIZES.values + ButtonsReceiver::class.java
+    private val PARTS: List<Class<*>> = SIZES.values + ButtonsReceiver::class.java + SettingsDoor::class.java
 
     /** Off means off: Android doesn't even list the buttons until this has been called. */
     fun switchParts(context: Context, on: Boolean) {
