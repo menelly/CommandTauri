@@ -40,6 +40,7 @@ import { useToast } from "@/hooks/use-toast"
 import { openExternal } from "@/lib/open-external"
 import { migrateSurvivalFromLocalStorage, loadSurvivalState, recordSurvival, undoSurvival } from "@/lib/survival-check"
 import DailyTouchBase from "@/components/daily-touch-base"
+import { SURVIVAL_CHANGED } from "@/components/home-buttons-sync"
 
 // Gremlinisms from Cares
 const uncheckedGoblinPhrases = [
@@ -210,6 +211,14 @@ export default function SurvivalButton() {
   // browser storage clear — none of which were true before. lib/survival-check.ts
   // owns the storage and keeps a localStorage fallback for one release, so a user
   // who skips a version never sees a heartbreaking zero.
+  // 🔘 A check-in just arrived from the Android home screen buttons: read everything again.
+  const [arrivals, setArrivals] = useState(0)
+  useEffect(() => {
+    const onArrival = (e: Event) => { if ((e as CustomEvent).detail === 'from-buttons') setArrivals(n => n + 1) }
+    window.addEventListener(SURVIVAL_CHANGED, onArrival)
+    return () => window.removeEventListener(SURVIVAL_CHANGED, onArrival)
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     ;(async () => {
@@ -238,7 +247,7 @@ export default function SurvivalButton() {
       }
     })()
     return () => { cancelled = true }
-  }, [userPin])
+  }, [userPin, arrivals])
 
   const triggerConfetti = useCallback(() => {
     // 🎆 EPIC PARTICLE PHYSICS CELEBRATION!
@@ -308,6 +317,7 @@ export default function SurvivalButton() {
       // that only via component state, which a remount could defeat.
       void recordSurvival(userPin ?? null).then(state => {
         setCount(state.count)
+        window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED))
       })
 
       // Advance the cycle counter so the familiar + saying change on every click
@@ -397,6 +407,7 @@ export default function SurvivalButton() {
       // Un-checking: remove today's record so the streak reflects reality.
       void undoSurvival(userPin ?? null).then(state => {
         setCount(state.count)
+        window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED))
       })
       // Set unchecked phrase
       const phraseIndex = currentCount % uncheckedGoblinPhrases.length
@@ -508,7 +519,7 @@ export default function SurvivalButton() {
                 never blocks it, and declining is not a failure state. If survival
                 checks drop after this ships, the coupling is wrong and it comes
                 back out — the check-in is worth less than the check. */}
-            {checked && <DailyTouchBase />}
+            {checked && <DailyTouchBase key={arrivals} />}
           </div>
         </div>
 

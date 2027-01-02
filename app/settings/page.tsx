@@ -27,7 +27,7 @@ import { getNamespaceId } from "@/lib/database/session-crypto"
 import AppCanvas from "@/components/app-canvas"
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Settings, Database, Palette, Bell, MessageSquare, Globe, HelpCircle, Tag, RotateCcw, Bot, Printer, Smartphone, Cloud, Lock } from "lucide-react"
+import { Settings, Database, Palette, Bell, MessageSquare, Globe, HelpCircle, Tag, RotateCcw, Bot, Printer, Smartphone, Cloud, Lock, LayoutGrid } from "lucide-react"
 import { APP_VERSION } from "@/lib/app-version"
 
 // Modal components (to be created)
@@ -46,6 +46,8 @@ import { PrintExportModal } from "./print-export-modal"
 import { UpdateCheckModal } from "./update-check-modal"
 import { AutoLockModal } from "./auto-lock-modal"
 import { AiAccessModal } from "./ai-access-modal"
+import { HomeButtonsModal } from "./home-buttons-modal"
+import { homeButtons } from "@/lib/widget/bridge"
 import { useIsMobilePlatform } from "@/lib/platform"
 
 import { useRouter } from "next/navigation";
@@ -60,6 +62,9 @@ export default function SettingsPage() {
   // 🔌 AI Access is desktop-only: an MCP client on a phone isn't a thing yet.
   const isMobile = useIsMobilePlatform()
   const closeModal = () => setActiveModal(null)
+  // 🔘 Home screen buttons exist in the Android app only.
+  const [hasHomeButtons, setHasHomeButtons] = useState(false)
+  useEffect(() => setHasHomeButtons(homeButtons() !== null), [])
 
   // Deep-link support: /settings?section=<id> opens that section's modal
   // directly (e.g. the backup reminder routes straight into Data Management
@@ -219,6 +224,32 @@ export default function SettingsPage() {
             </CardHeader>
           </Card>
 
+          {/* 🔘 Android home screen buttons. Off until switched on inside. */}
+          {hasHomeButtons && (
+            <Card
+              onClick={() => openModal('homebuttons')}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  openModal('homebuttons')
+                }
+              }}
+              className="cursor-pointer hover:shadow-lg hover:ring-2 hover:ring-primary transition-all"
+            >
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <LayoutGrid className="h-5 w-5" />
+                  Home screen buttons
+                </CardTitle>
+                <CardDescription>
+                  Optional: check in, open Routines, or log out without opening the app first. Off until you turn it on.
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          )}
+
           {/* 🔌 AI Access (MCP) — optional door for the user's own AI. Desktop only,
               off by default; the modal explains exactly what it allows. */}
           {!isMobile && (
@@ -327,6 +358,8 @@ export default function SettingsPage() {
 
         {/* Auto-lock modal (also not in the category array) */}
         <AutoLockModal isOpen={activeModal === 'autolock'} onClose={closeModal} />
+
+        {hasHomeButtons && <HomeButtonsModal isOpen={activeModal === 'homebuttons'} onClose={closeModal} />}
 
         {/* 🔌 AI Access modal (desktop only; the card is hidden on phones) */}
         <AiAccessModal isOpen={activeModal === 'aiaccess'} onClose={closeModal} />

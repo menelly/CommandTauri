@@ -1,0 +1,80 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Ren & Ace (Claude Opus 5.6)
+ *
+ * 🔘 Runs while somebody is unlocked, on Android only: files taps from the home screen buttons, keeps
+ * their colours (and the day count, if that's switched on) up to date, and takes you to Routines when
+ * that's the button you came in through. Shows nothing. If the buttons are off it only asks once.
+ */
+'use client'
+
+import { useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { useUser } from '@/lib/contexts/user-context'
+import { useToast } from '@/hooks/use-toast'
+import { homeButtons } from '@/lib/widget/bridge'
+import { changeHomeButtons, homeButtonsNow, syncHomeButtons } from '@/lib/widget/home-buttons'
+import { themeColours } from '@/lib/widget/button-colours'
+
+/** Sent when a check-in changed somewhere else on the screen, so the others can catch up. */
+export const SURVIVAL_CHANGED = 'chaos-survival-changed'
+
+export default function HomeButtonsSync() {
+  const { userPin } = useUser()
+  const { toast } = useToast()
+  const router = useRouter()
+
+  useEffect(() => {
+    const phone = homeButtons()
+    if (!phone || !userPin) return
+    let gone = false
+    let lastColours = ''
+
+    const catchUp = async () => {
+      const { on, filed, unreadable } = await syncHomeButtons(userPin)
+      if (gone || !on) return
+      if (filed) window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED, { detail: 'from-buttons' }))
+      if (unreadable) {
+        toast({
+          title: unreadable === 1 ? "One home screen tap couldn't be read" : `${unreadable} home screen taps couldn't be read`,
+          description: 'If a check-in looks missing, this is why. Your other records are fine.',
+          duration: 12000,
+        })
+      }
+      const colours = themeColours()
+      if (JSON.stringify(colours) === lastColours) return
+      const { status } = await homeButtonsNow()
+      if (gone || !status) return
+      await changeHomeButtons(userPin, {
+        look: status.look === 'unicorn' ? 'unicorn' : 'plain', show: !!status.show, clear: status.clear ?? 0, colours,
+      })
+      lastColours = JSON.stringify(colours)
+    }
+    const quietly = () => { catchUp().catch(() => console.warn('[home buttons] could not catch up; the taps are still waiting')) }
+
+    const arrived = async () => {
+      const { wanted } = await phone.session(true)
+      if (!gone && wanted === 'routines') router.push('/routines')
+    }
+
+    void arrived().catch(() => {})
+    quietly()
+    const onLook = () => {
+      if (document.visibilityState === 'visible') void arrived().catch(() => {})
+      quietly() // also on the way out, so the home screen is right when it appears
+    }
+    const onChange = (e: Event) => { if ((e as CustomEvent).detail !== 'from-buttons') quietly() }
+    document.addEventListener('visibilitychange', onLook)
+    window.addEventListener('focus', onLook)
+    window.addEventListener(SURVIVAL_CHANGED, onChange)
+    return () => {
+      gone = true
+      document.removeEventListener('visibilitychange', onLook)
+      window.removeEventListener('focus', onLook)
+      window.removeEventListener(SURVIVAL_CHANGED, onChange)
+      void phone.session(false).catch(() => {})
+    }
+  }, [userPin, router, toast])
+
+  return null
+}

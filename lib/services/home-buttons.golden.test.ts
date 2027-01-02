@@ -1,0 +1,396 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Ren & Ace (Claude Opus 5.6)
+ *
+ * home-buttons.golden.test.ts: a tap on the home screen ends up in the right person's records, on the
+ * right day, exactly once. And when the buttons are off, they leave no trace at all.
+ *
+ * 🔒 Every PIN, tap and number in here is made up.
+ *
+ * 🧪 What's real and what's pretend: the filing, the mailbox, the deleting, the export and the key pair
+ * are the app's own code. The phone is pretend (a few lists in memory), and its taps are sealed here the
+ * way TapSealer.kt does it. Section 9 opens taps sealed by the REAL Kotlin code. As in pin-leak.golden,
+ * the at-rest encryption answers immediately, because the pretend database can't wait for the real one.
+ *
+ * Run: npm test
+ */
+import 'fake-indexeddb/auto' // must load before Dexie
+;(globalThis as any).window = globalThis
+const store = new Map<string, string>()
+;(globalThis as any).localStorage = {
+  getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+  setItem: (k: string, v: string) => { store.set(k, String(v)) },
+  removeItem: (k: string) => { store.delete(k) },
+  clear: () => store.clear(),
+  key: (i: number) => Array.from(store.keys())[i] ?? null,
+  get length() { return store.size },
+}
+
+import * as nodeCrypto from 'crypto'
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+
+// The stand-in only answers for the profile's own key. Mailbox keys go to the real WebCrypto.
+const subtle: any = (globalThis as any).crypto.subtle
+const real = { importKey: subtle.importKey.bind(subtle), encrypt: subtle.encrypt.bind(subtle), decrypt: subtle.decrypt.bind(subtle) }
+{
+  const tight = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)
+  subtle.importKey = async (format: any, data: any, alg: any, ...rest: any[]) =>
+    alg === 'PBKDF2' ? { pin: Buffer.from(data) } : real.importKey(format, data, alg, ...rest)
+  subtle.deriveKey = async (params: any, m: any) => ({ aesKey: nodeCrypto.pbkdf2Sync(m.pin, Buffer.from(params.salt), 1000, 32, 'sha256') })
+  subtle.encrypt = (params: any, key: any, data: any) => {
+    if (!key.aesKey) return real.encrypt(params, key, data)
+    const c = nodeCrypto.createCipheriv('aes-256-gcm', key.aesKey, Buffer.from(params.iv))
+    return Promise.resolve(tight(Buffer.concat([c.update(Buffer.from(data)), c.final(), c.getAuthTag()])))
+  }
+  subtle.decrypt = (params: any, key: any, data: any) => {
+    if (!key.aesKey) return real.decrypt(params, key, data)
+    try {
+      const b = Buffer.from(data)
+      const d = nodeCrypto.createDecipheriv('aes-256-gcm', key.aesKey, Buffer.from(params.iv))
+      d.setAuthTag(b.subarray(b.length - 16))
+      return Promise.resolve(tight(Buffer.concat([d.update(b.subarray(0, b.length - 16)), d.final()])))
+    } catch (e) { return Promise.reject(e) }
+  }
+}
+
+import { deriveSession, clearSessionKey, clearNamespacePointer, namespaceForPin } from '../database/session-crypto'
+import { closeDB, deleteProfile, getDB, initializeDatabase } from '../database/dexie-db'
+import { exportAllData, importData } from '../database/migration-helper'
+import { loadSurvivalState, recordSurvival, todayKey, undoSurvival } from '../survival-check'
+import { loadTouchBase, saveTouchBase } from '../touch-base'
+import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge } from '../widget/bridge'
+import { changeHomeButtons, fileTap, homeButtonsNow, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons } from '../widget/home-buttons'
+import { readMailboxRow } from '../widget/mailbox-row'
+import { ENVELOPE_BYTES, loadPrivateKey, newMailboxId, newMailboxKeys, openTap } from '../widget/tap-envelope'
+import { contrast, LAVENDER_SKY, readableOr } from '../widget/button-colours'
+
+let passed = 0, failed = 0
+const say = console.log.bind(console)
+const logged: string[] = []
+for (const level of ['log', 'warn', 'error', 'info'] as const) (console as any)[level] = (...a: unknown[]) => { logged.push(a.map(String).join(' ')) }
+function check(name: string, got: unknown, want: unknown = true) {
+  const ok = JSON.stringify(got) === JSON.stringify(want)
+  if (ok) passed++; else failed++
+  say(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`)
+}
+
+// ── the pretend phone ─────────────────────────────────────────────────────────
+interface Box { key: string; settings: ButtonSettings; taps: Map<string, string>; bad: Map<string, string>; shown: null | { count: number; day: string } }
+class PretendPhone implements HomeButtonsBridge {
+  boxes = new Map<string, Box>()
+  calls: string[] = []
+  broken = new Set<string>()
+  private go(what: string) { this.calls.push(what); if (this.broken.has(what)) throw new Error(`pretend trouble: ${what}`) }
+  async session() { this.go('session'); return { wanted: '' } }
+  async status(box: string) {
+    this.go('status')
+    const b = this.boxes.get(box)
+    return b ? { exists: true, show: b.settings.show, look: b.settings.look, clear: b.settings.clear, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
+  }
+  async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null }) }
+  async configure(box: string, settings: ButtonSettings) { this.go('configure'); const b = this.boxes.get(box)!; b.settings = settings; if (!settings.show) b.shown = null }
+  async show(box: string, count: number, day: string) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { count, day } }
+  async take(box: string) { this.go('take'); return [...this.boxes.get(box)!.taps].slice(0, 50).map(([name, envelope]) => ({ name, envelope })) }
+  async settle(box: string, filed: string[], unreadable: string[]) {
+    this.go('settle')
+    const b = this.boxes.get(box)!
+    filed.forEach(n => b.taps.delete(n))
+    unreadable.forEach(n => { b.bad.set(n, b.taps.get(n)!); b.taps.delete(n) })
+  }
+  async clearUnreadable(box: string) { this.boxes.get(box)!.bad.clear() }
+  async remove(box: string) { this.go('remove'); this.boxes.delete(box) }
+  async place() { return { problem: '' } }
+  only(): [string, Box] { return [...this.boxes][0] }
+}
+
+/** Seal a letter the way TapSealer.kt does. */
+async function seal(publicKey: string, box: string, letter: object): Promise<string> {
+  const key = await real.importKey('spki', Buffer.from(publicKey, 'base64'), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt'])
+  const tapKey = nodeCrypto.randomBytes(32), iv = nodeCrypto.randomBytes(12)
+  const aes = await real.importKey('raw', tapKey, 'AES-GCM', false, ['encrypt'])
+  const sealed = await real.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from(`home-buttons-tap-v1:${box}`) }, aes, Buffer.from(JSON.stringify(letter).padEnd(256)))
+  const locked = await real.encrypt({ name: 'RSA-OAEP' }, key, tapKey)
+  return Buffer.concat([Buffer.from([1]), Buffer.from(locked), iv, Buffer.from(sealed)]).toString('base64')
+}
+const hex = (n: number) => nodeCrypto.randomBytes(n).toString('hex')
+const checkOn = (day: string, at = `${day}T18:00:00Z`) => ({ v: 1, kind: 'check', id: hex(16), day, at: Date.parse(at) })
+const numbersOn = (day: string, body: number, mind: number, at = `${day}T18:01:00Z`) => ({ v: 1, kind: 'numbers', id: hex(16), day, at: Date.parse(at), body, mind })
+
+let phone = new PretendPhone()
+async function tap(letter: object, which = phone.only()) {
+  const envelope = await seal(which[1].key, which[0], letter)
+  which[1].taps.set(`${hex(16)}.tap`, envelope)
+  return envelope
+}
+const SETTINGS: ButtonSettings = { look: 'plain', show: false, clear: 0, colours: {} }
+const PIN = 'zq-alex-1', OTHER = 'zq-sam-2'
+async function unlock(pin: string) { await deriveSession(pin); await initializeDatabase() }
+function lock() { closeDB(); clearSessionKey(); clearNamespacePointer() }
+async function fresh() {
+  lock()
+  for (const d of await indexedDB.databases()) await new Promise(r => { const q = indexedDB.deleteDatabase(d.name!); q.onsuccess = q.onerror = q.onblocked = r })
+  store.clear()
+  phone = new PretendPhone()
+  usePretendPhone(phone)
+  await unlock(PIN)
+}
+const checks = async () => (await getDB().daily_data.where('category').equals('survival').toArray()).filter(r => r.subcategory === 'check').map(r => r.date).sort()
+const threw = async (work: () => Promise<unknown>) => { try { await work(); return false } catch { return true } }
+
+async function main() {
+  say('\n1. Off means off')
+  await fresh()
+  await recordSurvival(PIN)
+  const rowsBefore = await getDB().daily_data.count(), keysBefore = [...store.keys()].sort()
+  check('asking about the buttons says off', await homeButtonsNow(), { on: false, status: null })
+  check('a catch-up does nothing', await syncHomeButtons(PIN), { on: false, filed: 0, unreadable: 0 })
+  check('the phone was never asked for anything', phone.calls, [])
+  check('no new records', await getDB().daily_data.count(), rowsBefore)
+  check('no new storage keys', [...store.keys()].sort(), keysBefore)
+  check('the database is still version 2', (await indexedDB.databases()).filter(d => d.name!.startsWith('ChaosCommand_')).map(d => d.version), [20])
+  usePretendPhone(null)
+  check('not the Android app: not possible at all', homeButtonsPossible(), false)
+  check('...and deleting a profile never mentions buttons', 'buttonsLeft' in (await deleteProfile(await namespaceForPin(PIN), 10)), false)
+
+  say('\n2. Turned on: what the phone is given')
+  await fresh()
+  await turnOnHomeButtons(SETTINGS)
+  const ns = await namespaceForPin(PIN)
+  const [box, kept] = phone.only()
+  check('it is on', (await homeButtonsNow()).on)
+  check("the mailbox id isn't the profile's id, or shaped like one", [box === ns, /^[0-9a-f]{24}$/.test(box)], [false, true])
+  const given = JSON.stringify([...phone.boxes].map(([b, v]) => [b, v.key, v.settings]))
+  const row = (await readMailboxRow(getDB()))!
+  check('the phone holds no PIN, no profile id, no opening key', [PIN, ns, row.privateKey].map(s => given.includes(s)), [false, false, false])
+  const pieces = Array.from({ length: ns.length - 7 }, (_, i) => ns.slice(i, i + 8))
+  check('...not even a piece of the profile id', pieces.filter(p => given.includes(p)), [])
+  check('the phone key really is a public key', nodeCrypto.createPublicKey({ key: Buffer.from(kept.key, 'base64'), format: 'der', type: 'spki' }).asymmetricKeyDetails?.modulusLength, 3072)
+  check('turning it on twice keeps the same mailbox', (await turnOnHomeButtons(SETTINGS), [...phone.boxes.keys()]), [box])
+  const raw = await new Promise<any[]>(r => { const q = indexedDB.open(`ChaosCommand_${ns}`); q.onsuccess = () => { const g = q.result.transaction('daily_data').objectStore('daily_data').getAll(); g.onsuccess = () => { q.result.close(); r(g.result) } } })
+  check('the opening key is encrypted where it lies', raw.filter(r => r.subcategory === 'home-buttons').map(r => String(r.content).startsWith('enc:v1:')), [true])
+  const file = await exportAllData(PIN)
+  check("a backup or a sync doesn't carry it", [file.includes(row.privateKey), file.includes('home-buttons'), file.includes(box)], [false, false, false])
+  await importData(JSON.stringify({ version: '1.1', daily_data: [{ date: '2000-01-01', category: 'user', subcategory: 'home-buttons', content: { box: 'x', privateKey: 'x', filed: [] }, tags: [], metadata: { created_at: '2099-01-01T00:00:00Z', updated_at: '2099-01-01T00:00:00Z' } }] }))
+  check("a file can't swap in another key", (await readMailboxRow(getDB()))!.privateKey === row.privateKey)
+
+  say('\n3. Tapped while locked, filed at the next unlock')
+  const start = await loadSurvivalState(PIN)
+  lock()
+  await tap(checkOn('2026-03-01'))
+  await tap(checkOn('2026-03-01')) // pressed twice
+  await tap(checkOn('2026-03-03')) // and another day, before the app was ever opened
+  check('locked: nothing is filed', await syncHomeButtons(null), { on: false, filed: 0, unreadable: 0 })
+  check('locked: the taps are all still waiting', kept.taps.size, 3)
+  await unlock(PIN)
+  check('unlocked: three taps filed', await syncHomeButtons(PIN), { on: true, filed: 3, unreadable: 0 })
+  check('under the days they were tapped, one each', await checks(), ['2026-03-01', '2026-03-03'])
+  check('two more days survived, not three', (await loadSurvivalState(PIN)).count - start.count, 2)
+  check('and the sealed copies are gone', kept.taps.size, 0)
+  check('the old localStorage copy agrees', store.get(`survivalCount_${ns}`), String(start.count + 2))
+
+  say('\n4. The same tap again changes nothing')
+  const again = checkOn('2026-03-04')
+  await tap(again); await tap(again)
+  await syncHomeButtons(PIN)
+  const total = (await loadSurvivalState(PIN)).count
+  const mine = (await getDB().daily_data.toArray()).find(r => r.date === '2026-03-04')!
+  await getDB().daily_data.delete(mine.id!) // the person un-checked it in the app
+  await tap(again)
+  check('it is thrown away without being filed', (await syncHomeButtons(PIN)).filed, 0)
+  check("a day somebody un-checked doesn't come back", (await loadSurvivalState(PIN)).count, total - 1)
+  check('...and nothing is left waiting', kept.taps.size, 0)
+  const both = checkOn('2026-03-05')
+  await Promise.all([fileTap(getDB(), { ...both, kind: 'check' }), fileTap(getDB(), { ...both, kind: 'check' })])
+  check('the same tap twice at the same moment: one record', (await checks()).filter(d => d === '2026-03-05').length, 1)
+
+  say('\n5. Already checked in the app')
+  await recordSurvival(PIN)
+  const today = todayKey(), had = await loadSurvivalState(PIN)
+  await tap({ ...checkOn('2026-03-01'), id: hex(16), day: today, at: Date.now() })
+  await syncHomeButtons(PIN)
+  check('stays checked and is counted once', await loadSurvivalState(PIN), had)
+  await undoSurvival(PIN)
+  const [envelopeForToday] = [{ ...checkOn(today), at: Date.now() }]
+  await tap(envelopeForToday)
+  await Promise.all([recordSurvival(PIN), syncHomeButtons(PIN)])
+  check('tapped in both places at once: one record', (await checks()).filter(d => d === today).length, 1)
+
+  say('\n6. The old total from before (the count is sacred)')
+  await fresh()
+  const ns6 = await namespaceForPin(PIN)
+  store.set(`survivalCount_${ns6}`, '104'); store.set(`lastCheckedDate_${ns6}`, '2026-02-10'); store.set(`survivalChecked_${ns6}`, 'true')
+  await turnOnHomeButtons(SETTINGS)
+  await tap(checkOn('2026-02-10')) // already inside the 104
+  await tap(checkOn('2026-02-11'))
+  await syncHomeButtons(PIN)
+  check('104 and one new day is 105', (await loadSurvivalState(PIN)).count, 105)
+  await fresh()
+  store.set(`survivalCount_${ns6}`, '104'); store.set(`lastCheckedDate_${ns6}`, '2026-02-10')
+  await turnOnHomeButtons(SETTINGS)
+  await tap(checkOn('2026-02-11'))
+  const table = Object.getPrototypeOf(getDB().daily_data), realAdd = table.add
+  table.add = function (r: any, ...rest: any[]) { return r?.subcategory === 'legacy-count' ? Promise.reject(new Error('pretend disk trouble')) : realAdd.call(this, r, ...rest) }
+  await syncHomeButtons(PIN)
+  table.add = realAdd
+  check("if the old total can't be carried over yet, the tap waits", [phone.only()[1].taps.size, (await checks()).length], [1, 0])
+  await syncHomeButtons(PIN)
+  check('next time both are right', (await loadSurvivalState(PIN)).count, 105)
+
+  say('\n7. The two numbers')
+  await fresh()
+  await turnOnHomeButtons(SETTINGS)
+  await tap(numbersOn('2026-03-01', -3, 10))
+  await syncHomeButtons(PIN)
+  let e = (await loadTouchBase('2026-03-01'))!
+  check('saved for the day they were picked', [e.physical, e.mental, e.confounders], [-3, 10, []])
+  check("numbers alone don't check the day", await checks(), [])
+  await saveTouchBase('2026-03-02', { physical: 1, mental: 1, confounders: ['travel'], notes: 'made-up note' })
+  await tap(numbersOn('2026-03-02', 5, 5, '2026-03-02T18:00:00Z'))
+  await syncHomeButtons(PIN)
+  e = (await loadTouchBase('2026-03-02'))!
+  check('rated in the app later: the app wins', [e.physical, e.mental], [1, 1])
+  await tap(numbersOn('2026-03-02', 5, -5, '2099-01-01T00:00:00Z'))
+  await syncHomeButtons(PIN)
+  e = (await loadTouchBase('2026-03-02'))!
+  check('picked after that: new numbers, and the chips and note stay', [e.physical, e.mental, e.confounders, e.notes], [5, -5, ['travel'], 'made-up note'])
+
+  say('\n8. Days, midnight and travel')
+  await tap(checkOn('2026-12-31', '2027-01-01T06:59:59Z')) // 11:59 pm in Denver
+  await tap(checkOn('2027-01-01', '2027-01-01T07:00:00Z')) // midnight in Denver
+  await tap(checkOn('2028-02-29'))
+  const zone = process.env.TZ
+  process.env.TZ = 'Pacific/Auckland' // unlocked after a long flight
+  await syncHomeButtons(PIN)
+  process.env.TZ = zone ?? ''; if (!zone) delete process.env.TZ
+  check('each under the day it was where the person tapped', await checks(), ['2026-12-31', '2027-01-01', '2028-02-29'])
+
+  say("\n9. Taps that can't be opened")
+  const [b9, box9] = phone.only()
+  const before9 = (await checks()).length
+  const good = await tap(checkOn('2026-04-01'))
+  box9.taps.clear()
+  const flip = (i: number) => { const b = Buffer.from(good, 'base64'); b[i] ^= 1; return b.toString('base64') }
+  const strangers = await newMailboxKeys()
+  const damaged = [flip(0), flip(5), flip(390), flip(500), flip(ENVELOPE_BYTES - 1), good.slice(0, 200), '', '%%%',
+    await seal(strangers.publicKey, b9, checkOn('2026-04-01')),        // sealed with somebody else's key
+    await seal(box9.key, newMailboxId(), checkOn('2026-04-01')),       // meant for another mailbox
+    await seal(box9.key, b9, { ...checkOn('2026-04-01'), day: '2026-02-30' }),
+    await seal(box9.key, b9, { ...checkOn('2026-04-01'), day: '../../x' }),
+    await seal(box9.key, b9, { ...checkOn('2026-04-01'), v: 2 }),
+    await seal(box9.key, b9, numbersOn('2026-04-01', 11, 0)),
+    await seal(box9.key, b9, { ...numbersOn('2026-04-01', 1, 0), mind: '9' })]
+  damaged.forEach((d, i) => box9.taps.set(`${String(i).padStart(32, '0')}.tap`, d))
+  await tap(checkOn('2026-04-02'))
+  check('the good one is filed and the rest are counted as unreadable', await syncHomeButtons(PIN), { on: true, filed: 1, unreadable: damaged.length })
+  check('none of them became a record', (await checks()).length, before9 + 1)
+  check("they're set aside, not hidden and not retried", [box9.taps.size, box9.bad.size], [0, damaged.length])
+
+  say('\n10. When saving fails, the tap is kept')
+  await tap(checkOn('2026-05-01'))
+  const t10 = Object.getPrototypeOf(getDB().daily_data), add10 = t10.add
+  t10.add = () => Promise.reject(new Error('pretend disk trouble'))
+  check('it says so', await threw(() => syncHomeButtons(PIN)))
+  t10.add = add10
+  check('the tap is still waiting', box9.taps.size, 1)
+  check('and was not marked as filed', (await syncHomeButtons(PIN)).filed, 1)
+  await tap(checkOn('2026-05-02'))
+  phone.broken.add('settle')
+  await threw(() => syncHomeButtons(PIN)) // saved, then the phone fails to delete its copy
+  phone.broken.clear()
+  const count10 = (await loadSurvivalState(PIN)).count
+  check('saved but not deleted: next time it is recognised', [(await syncHomeButtons(PIN)).filed, (await loadSurvivalState(PIN)).count - count10, box9.taps.size], [0, 0, 0])
+
+  say('\n11. Two people, one phone')
+  lock(); await unlock(OTHER)
+  check("the other person's buttons are off", (await homeButtonsNow()).on, false)
+  await turnOnHomeButtons(SETTINGS)
+  const theirBox = [...phone.boxes].find(([b]) => b !== b9)!
+  await tap(checkOn('2026-06-01'), [b9, box9]) // the first person's button
+  check("the other person's unlock doesn't touch it", [(await syncHomeButtons(OTHER)).filed, box9.taps.size, (await checks()).length], [0, 1, 0])
+  const switched = syncHomeButtons(OTHER)
+  await tap(checkOn('2026-06-02'), theirBox)
+  await switched
+  const slow = phone.take.bind(phone)
+  phone.take = async b => { const t = await slow(b); lock(); await unlock(PIN); return t } // somebody else unlocks halfway through
+  await threw(() => syncHomeButtons(OTHER))
+  phone.take = slow
+  check("switching people in the middle files nothing in the wrong place", [(await checks()).includes('2026-06-02'), theirBox[1].taps.size], [false, 1])
+  await syncHomeButtons(PIN)
+  check('the first person gets their own', (await checks()).includes('2026-06-01'))
+
+  say('\n12. Showing the count')
+  check('off: the phone was never told a number', [box9.shown, phone.calls.includes('show')], [null, false])
+  await changeHomeButtons(PIN, { ...SETTINGS, show: true })
+  const now12 = await loadSurvivalState(PIN)
+  check('on: it gets the real count', box9.shown, { count: now12.count, day: now12.lastCheckedDate })
+  await changeHomeButtons(PIN, { ...SETTINGS, show: false })
+  check('off again: erased', box9.shown, null)
+
+  say('\n13. Deleting a profile')
+  await tap(checkOn('2026-07-01'), [b9, box9])
+  const clear = IDBObjectStore.prototype.clear
+  IDBObjectStore.prototype.clear = function () { throw new Error('pretend disk trouble') }
+  check('if the entries could not be erased, it fails', await threw(() => deleteProfile(ns, 10)))
+  IDBObjectStore.prototype.clear = clear
+  check('...and the waiting tap is still there', phone.boxes.get(b9)?.taps.size, 1)
+  lock(); await unlock(PIN)
+  check('a real delete takes the mailbox along', ['buttonsLeft' in (await deleteProfile(ns, 10)), phone.boxes.has(b9)], [false, false])
+  check("the other person's mailbox stays", phone.boxes.has(theirBox[0]))
+  lock(); await unlock(OTHER)
+  check("...with their tap in it, which now gets filed", (await syncHomeButtons(OTHER)).filed, 1)
+  phone.broken.add('remove')
+  const stuck = await deleteProfile(await namespaceForPin(OTHER), 10)
+  check("if the phone won't erase the buttons, it says so", stuck.buttonsLeft, true)
+  phone.broken.clear()
+  lock(); await unlock('zq-third-3')
+  await syncHomeButtons('zq-third-3')
+  check('and the next sign-in finishes the job', [phone.boxes.size, store.has('chaos-buttons-to-erase')], [0, false])
+
+  say('\n14. Turning them off')
+  await fresh()
+  await turnOnHomeButtons(SETTINGS)
+  await tap(checkOn('2026-08-01'))
+  check('files what was waiting', [await turnOffHomeButtons(PIN), await checks()], [{ left: 0 }, ['2026-08-01']])
+  check('then everything is gone, here and on the phone', [await readMailboxRow(getDB()), phone.boxes.size], [null, 0])
+  await turnOnHomeButtons(SETTINGS)
+  await tap(checkOn('2026-08-02'))
+  phone.broken.add('take')
+  check("a tap that can't be saved stops it, and it asks first", [await turnOffHomeButtons(PIN), phone.boxes.size], [{ left: 1 }, 1])
+  check('"turn off anyway" works', [await turnOffHomeButtons(PIN, true), phone.boxes.size], [{ left: 0 }, 0])
+  phone.broken.clear()
+  phone.broken.add('setup')
+  check("if the phone can't set up, it's off again with nothing left behind", [await threw(() => turnOnHomeButtons(SETTINGS)), await readMailboxRow(getDB())], [true, null])
+  phone.broken.clear()
+  await turnOnHomeButtons(SETTINGS)
+  phone.boxes.clear() // records moved to a new phone, buttons stayed behind
+  check('a new phone without the mailbox: off, and tidied up', [(await homeButtonsNow()).on, await readMailboxRow(getDB())], [false, null])
+
+  say('\n15. The sample profile')
+  lock(); await unlock('1111')
+  check('can never have them', [homeButtonsPossible(), await threw(() => turnOnHomeButtons(SETTINGS)), phone.boxes.size], [false, true, 0])
+  lock()
+
+  say('\n16. Sealed by the real Kotlin code (src-tauri/android-widget)')
+  const at = ['.', '..', '../..', '../../..'].map(up => join(up, 'lib/widget/kotlin-sealed.fixture.json')).find(existsSync)!
+  const fx = JSON.parse(readFileSync(at, 'utf8'))
+  const source = readFileSync(join('src-tauri/android-widget/java/com/chaoscascade/command/widget/TapSealer.kt'), 'utf8').replace(/\r\n/g, '\n')
+  check('the sample was made by the TapSealer.kt that is here now (if not: node scripts/widget-crosscheck.mjs)', nodeCrypto.createHash('sha256').update(source).digest('hex'), fx.sealedBy)
+  const kotlinKey = await loadPrivateKey(fx.madeUpOpeningKey)
+  check('a check-in opens', await openTap(fx.check, fx.box, kotlinKey), { kind: 'check', id: 'a'.repeat(32), day: '2026-03-01', at: 1772400000000 })
+  check('the numbers open', await openTap(fx.numbers, fx.box, kotlinKey), { kind: 'numbers', id: 'b'.repeat(32), day: '2026-03-01', at: 1772400001000, body: -10, mind: 7 })
+  check('not for another mailbox', await openTap(fx.check, newMailboxId(), kotlinKey), null)
+
+  say('\n17. Colours')
+  check("Nova's sky is readable", readableOr(LAVENDER_SKY, {}), LAVENDER_SKY)
+  check('black on white is 21 to 1', Math.round(contrast(0xff000000, 0xffffffff)), 21)
+  check('pale on pale falls back', readableOr({ ...LAVENDER_SKY, ink: LAVENDER_SKY.back }), LAVENDER_SKY)
+  check("a colour that couldn't be read falls back", readableOr({ ...LAVENDER_SKY, soft: NaN }), LAVENDER_SKY)
+
+  say('\n18. Nothing personal in the log')
+  check('no PIN, no profile id, no mailbox id', [PIN, OTHER, ns, b9, box].filter(s => logged.some(l => l.includes(s))), [])
+
+  say(`\n${failed ? '❌' : '✅'} home-buttons: ${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch(e => { say('❌ home-buttons stopped early:', e); process.exit(1) })

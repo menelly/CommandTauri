@@ -66,5 +66,36 @@
             android:name="android.support.FILE_PROVIDER_PATHS"
             android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- 🔘 Home screen buttons (src-tauri/android-widget). Every part is switched OFF here, so
+             Android's widget list doesn't mention them on anybody's phone until that person turns
+             them on in Settings. Not exported: no other app can press them. -->
+        <receiver android:name=".widget.SmallButtons" android:enabled="false" android:exported="false"
+            android:label="@string/hb_small" android:icon="@drawable/hb_icon">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hb_small" />
+        </receiver>
+        <receiver android:name=".widget.WideButtons" android:enabled="false" android:exported="false"
+            android:label="@string/hb_wide" android:icon="@drawable/hb_icon">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hb_wide" />
+        </receiver>
+        <receiver android:name=".widget.LargeButtons" android:enabled="false" android:exported="false"
+            android:label="@string/hb_large" android:icon="@drawable/hb_icon">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hb_large" />
+        </receiver>
+        <receiver android:name=".widget.ButtonsReceiver" android:enabled="false" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

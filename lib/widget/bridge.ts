@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Ren & Ace (Claude Opus 5.6)
+ *
+ * 🔌 bridge.ts: the app's side of the wire to the Android home screen buttons.
+ * The other side is src-tauri/android-widget/…/WidgetPlugin.kt. This file only passes things along.
+ *
+ * Anywhere that isn't the Android app, `homeButtons()` is null and nothing here ever runs.
+ * Relative imports only, so the plain-node golden tests can load it.
+ */
+import { isNativeApp } from '../pwa-mode'
+
+export interface ButtonSettings {
+  look: 'plain' | 'unicorn'
+  /** May the home screen show the day count? That means a readable copy outside the PIN. */
+  show: boolean
+  /** How see-through the card is: 0 = solid, 100 = fully clear. Buttons and words always stay solid. */
+  clear: number
+  colours: Record<string, number>
+}
+export interface ButtonStatus {
+  exists: boolean
+  show?: boolean
+  look?: string
+  clear?: number
+  /** how many button sets are on the home screen */
+  placed?: number
+  /** sealed taps waiting to be filed */
+  waiting?: number
+  /** taps that couldn't be opened */
+  unreadable?: number
+}
+export type ButtonSize = 'small' | 'wide' | 'large'
+export interface SealedTap { name: string; envelope: string }
+
+export interface HomeButtonsBridge {
+  session(unlocked: boolean): Promise<{ wanted: string }>
+  status(box: string): Promise<ButtonStatus>
+  setup(box: string, key: string, settings: ButtonSettings): Promise<void>
+  configure(box: string, settings: ButtonSettings): Promise<void>
+  show(box: string, count: number, day: string): Promise<void>
+  take(box: string): Promise<SealedTap[]>
+  settle(box: string, filed: string[], unreadable: string[]): Promise<void>
+  clearUnreadable(box: string): Promise<void>
+  remove(box: string): Promise<void>
+  place(box: string, size: ButtonSize): Promise<{ problem: string }>
+}
+
+async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<T>(`plugin:widget|${command}`, args)
+}
+
+const android: HomeButtonsBridge = {
+  session: unlocked => call('session', { unlocked }),
+  status: box => call('status', { box }),
+  setup: (box, key, settings) => call('setup', { box, key, ...settings }),
+  configure: (box, settings) => call('configure', { box, ...settings }),
+  show: (box, count, day) => call('show', { box, count, day }),
+  take: async box => (await call<{ taps: SealedTap[] }>('take', { box })).taps,
+  settle: (box, filed, unreadable) => call('settle', { box, filed, unreadable }),
+  clearUnreadable: box => call('settle', { box, filed: [], unreadable: [], clearUnreadable: true }),
+  remove: box => call('remove', { box }),
+  place: (box, size) => call('place', { box, size }),
+}
+
+let pretend: HomeButtonsBridge | null = null
+/** Tests only: a pretend phone. */
+export function usePretendPhone(phone: HomeButtonsBridge | null): void { pretend = phone }
+
+/** The wire to the buttons, or null on anything that isn't the Android app. */
+export function homeButtons(): HomeButtonsBridge | null {
+  if (pretend) return pretend
+  if (!isNativeApp() || !/android/i.test(navigator.userAgent)) return null
+  return android
+}

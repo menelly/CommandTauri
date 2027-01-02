@@ -45,6 +45,9 @@ import {
   clearSessionKey,
   clearNamespacePointer,
 } from './session-crypto';
+import { homeButtons } from '../widget/bridge';
+import { readMailboxRow } from '../widget/mailbox-row';
+import { eraseMailbox } from '../widget/leftovers';
 
 // ============================================================================
 // DATABASE INTERFACES
@@ -397,8 +400,11 @@ export const closeDB = (): void => {
  * Returns the database name, and `openElsewhere: true` when the rows are gone but another window still
  * holds the empty shell.
  * Throws, touching nothing, if that profile isn't the one logged in.
+ *
+ * 📱 `buttonsLeft: true` = the entries are gone, but this phone's home screen buttons for the profile
+ * couldn't be erased. (Android only. Everywhere else there are none, and it's never set.)
  */
-export interface ProfileDeleteResult { dbName: string; openElsewhere: boolean }
+export interface ProfileDeleteResult { dbName: string; openElsewhere: boolean; buttonsLeft?: boolean }
 
 export async function deleteProfile(ns: string, waitForOtherWindowsMs = 3000): Promise<ProfileDeleteResult> {
   if (typeof window === 'undefined') throw new Error('deleteProfile is client-only');
@@ -407,6 +413,15 @@ export async function deleteProfile(ns: string, waitForOtherWindowsMs = 3000): P
   }
 
   const dbName = `ChaosCommand_${ns}`;
+
+  // 🔘 Home screen buttons: find out which mailbox is this profile's while we can still read it.
+  const phone = homeButtons();
+  let buttons: string | null = null, buttonsUnknown = false;
+  if (phone) {
+    // A row we can't read must not stand in the way of deleting. It gets said out loud instead.
+    try { buttons = (await readMailboxRow(getDB()))?.box ?? null } catch { buttonsUnknown = true }
+    if (getNamespaceId() !== ns) throw new Error('A different profile is unlocked now, so nothing was deleted.');
+  }
   clearSessionKey(); // from here on, nothing in this window can save into the profile
   closeDB();
 
@@ -420,11 +435,14 @@ export async function deleteProfile(ns: string, waitForOtherWindowsMs = 3000): P
   if (getNamespaceId() === ns) clearNamespacePointer(); // (unless somebody else signed in meanwhile)
   forgetProfileKeys(ns);
 
+  // Only now that the entries are really gone: if erasing them had failed, waiting taps would still matter.
+  const buttonsLeft = buttonsUnknown || (!!phone && !!buttons && !(await eraseMailbox(phone, buttons)));
+
   let openElsewhere = false;
   for (const each of namespaces) {
     if (!(await removeDatabase(`ChaosCommand_${each}`, waitForOtherWindowsMs))) openElsewhere = true;
   }
-  return { dbName, openElsewhere };
+  return { dbName, openElsewhere, ...(buttonsLeft ? { buttonsLeft } : {}) };
 }
 
 /** Empty every table of one profile database, and count to be sure. Throws if any row is still there. */

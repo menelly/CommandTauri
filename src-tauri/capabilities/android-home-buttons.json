@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android-home-buttons",
+  "description": "Android only: lets the unlocked app set up, empty and remove its own home screen buttons (src-tauri/android-widget). Other platforms never see these permissions.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "widget:allow-session",
+    "widget:allow-status",
+    "widget:allow-setup",
+    "widget:allow-configure",
+    "widget:allow-show",
+    "widget:allow-take",
+    "widget:allow-settle",
+    "widget:allow-remove",
+    "widget:allow-place"
+  ]
+}

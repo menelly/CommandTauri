@@ -34,8 +34,9 @@
  * LARGER than the numbers showed. Invisible without the annotation.)
  */
 
-import { db } from '@/lib/database/dexie-db'
-import { shouldPersist } from '@/lib/pwa-mode'
+// Relative imports (not "@/…") so the plain-node golden tests can load this file.
+import { db, type ChaosCommandCenterDB } from './database/dexie-db'
+import { shouldPersist } from './pwa-mode'
 
 export const TOUCH_BASE_CATEGORY = 'touch-base'
 const TOUCH_BASE_SUB = 'daily'
@@ -130,6 +131,41 @@ export async function saveTouchBase(
     }
   } catch (e) {
     console.error('[touch-base] failed to save:', e)
+  }
+}
+
+/**
+ * The two numbers, arriving from the home screen buttons, for the day they were picked. Chips and notes
+ * already written for that day stay. If the day was rated in the app AFTER these were picked, the
+ * app's numbers stay too: the newest answer wins. Throws if it can't save, so the caller keeps its copy.
+ */
+export async function fileTouchBaseNumbers(
+  database: ChaosCommandCenterDB,
+  date: string,
+  numbers: { physical: number; mental: number },
+  pickedAt: string,
+): Promise<void> {
+  const now = new Date().toISOString()
+  const existing = await database.daily_data
+    .where('[date+category+subcategory]')
+    .equals([date, TOUCH_BASE_CATEGORY, TOUCH_BASE_SUB])
+    .first()
+  const before = existing?.content as TouchBaseEntry | undefined
+  if (before && Date.parse(before.recordedAt) >= Date.parse(pickedAt)) return
+  const content: TouchBaseEntry = {
+    confounders: [],
+    ...before,
+    physical: clamp(numbers.physical),
+    mental: clamp(numbers.mental),
+    recordedAt: pickedAt,
+  }
+  if (existing) {
+    await database.daily_data.update(existing.id!, { content, metadata: { ...existing.metadata!, updated_at: now } })
+  } else {
+    await database.daily_data.add({
+      date, category: TOUCH_BASE_CATEGORY, subcategory: TOUCH_BASE_SUB, content, tags: [],
+      metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
+    })
   }
 }
 

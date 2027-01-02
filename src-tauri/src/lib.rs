@@ -31,6 +31,21 @@ fn set_background_mode(enabled: bool, state: tauri::State<BackgroundMode>) {
   state.0.store(enabled, Ordering::Relaxed);
 }
 
+/// 🔘 Android home screen buttons. The Kotlin half lives in src-tauri/android-widget and is copied
+/// into the Android project by scripts/install-android-widget.mjs. If it can't start, the app goes on
+/// without it: nobody's records should be out of reach because of a button.
+#[cfg(target_os = "android")]
+fn home_buttons<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+  tauri::plugin::Builder::new("widget")
+    .setup(|_app, api| {
+      if let Err(e) = api.register_android_plugin("com.chaoscascade.command.widget", "WidgetPlugin") {
+        eprintln!("[home buttons] not available: {}", e);
+      }
+      Ok(())
+    })
+    .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   #[allow(unused_mut)]
@@ -65,6 +80,11 @@ pub fn run() {
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_dialog::init());
+
+  #[cfg(target_os = "android")]
+  {
+    builder = builder.plugin(home_buttons());
+  }
 
   // Desktop-only: autostart-on-login + close-to-tray.
   // All gated so the Android build (which has none of these) never compiles them.

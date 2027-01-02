@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android's widget list says. Plain on purpose: no health words. -->
+<resources>
+    <string name="hb_small">Small buttons</string>
+    <string name="hb_wide">Wide buttons</string>
+    <string name="hb_large">Large buttons</string>
+    <string name="hb_about">Three buttons for your home screen</string>
+</resources>

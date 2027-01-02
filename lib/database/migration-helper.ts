@@ -35,6 +35,7 @@ import { db, getDB, type ChaosCommandCenterDB, DailyDataRecord, CATEGORIES, getC
 import { getNamespaceId } from './session-crypto';
 import { rekeyImportedKey } from '../profile-key';
 import { parseAndValidateImportPayload } from './import-schema';
+import { HOME_BUTTONS_SUBCATEGORY } from '../widget/mailbox-row';
 
 /**
  * Migrate localStorage journal entries to Dexie
@@ -197,7 +198,8 @@ export async function exportAllData(
     // file, and leaving the whole row out means a restore can't blank a token that's already there.
     const db = getDB(); // one person's database from start to finish, even if somebody else unlocks meanwhile
     const effectiveProfileId = typeof window !== 'undefined' ? (getNamespaceId() || '') : '';
-    const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings');
+    const allData = (await db.daily_data.toArray()).filter(r => r.subcategory !== 'nightscout-settings'
+      && r.subcategory !== HOME_BUTTONS_SUBCATEGORY); // 🔘 and the key to this phone's home screen buttons is only any use on this phone
     const allTags = await db.user_tags.toArray();
     const { photos: withPhotos = true, maxPhotoBytes = maxBackupPhotoBytes() } = opts;
     const history = withPhotos ? await packPatternHistory(db) : null;
@@ -282,6 +284,7 @@ export async function importData(jsonData: string, db: ChaosCommandCenterDB = ge
     if (Array.isArray(payload.daily_data)) {
       for (const raw of payload.daily_data) {
         const { id: _incomingId, ...record } = raw;
+        if (record.subcategory === HOME_BUTTONS_SUBCATEGORY) continue; // never ours to take from a file
         const existing = await db.daily_data
           .where('[date+category+subcategory]')
           .equals([record.date, record.category, record.subcategory])

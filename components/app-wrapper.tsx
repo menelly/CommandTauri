@@ -23,6 +23,7 @@ import DailyCheckinRouter from '@/components/daily-checkin-router'
 import MedicationReminderSync from '@/components/medication-reminder-sync'
 import AppointmentReminderSync from '@/components/appointment-reminder-sync'
 import DesktopReminderFirer from '@/components/desktop-reminder-firer'
+import HomeButtonsSync from '@/components/home-buttons-sync'
 import PersonalizationWelcome from '@/components/personalization-welcome'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -497,6 +498,7 @@ function AppContent({ children }: AppWrapperProps) {
       <MedicationReminderSync />
       <AppointmentReminderSync />
       <DesktopReminderFirer />
+      <HomeButtonsSync />
       <KonamiEasterEgg />
       {/* The one <Toaster /> lives in app/layout.tsx. A second one here made screen
           readers say every message twice. */}

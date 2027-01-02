@@ -1,0 +1,492 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Ren & Ace (Claude Opus 5.6)
+ *
+ * 🔘 HomeButtons: what the home-screen buttons look like and what a tap does.
+ *
+ * Three buttons: check in, routines, log out. The rules they live by:
+ *   - 🔒 They can't open the records. A check-in is sealed and waits for the next unlock.
+ *   - 👆👆 Anything that counts or closes takes a second tap, in a DIFFERENT spot, within ten
+ *     seconds. So a pocket pressing one place over and over does nothing.
+ *   - 💬 "Saved" only ever appears after the tap is really on disk.
+ *   - 👈👉 Nothing in here uses sideways swipes: a widget stack needs those for itself.
+ *   - 🖼️ See-through fades the card only. Every button and every sentence keeps its own solid
+ *     backing, so it can be read over any wallpaper.
+ *   - 🧘 Nothing blinks, loops or slides. The picture changes once, when you tap.
+ */
+package com.chaoscascade.command.widget
+
+import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.appwidget.AppWidgetProviderInfo
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.view.View
+import android.view.accessibility.AccessibilityManager
+import android.widget.RemoteViews
+import com.chaoscascade.command.MainActivity
+import com.chaoscascade.command.R
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.Locale
+
+/** What the running app told us. Memory only: when the app is closed, this is gone, like the key. */
+object AppState {
+    @Volatile var unlocked = false
+    /** Somewhere the person asked to go ("routines"), kept until they're past the PIN. */
+    @Volatile var wanted: String? = null
+}
+
+/** The three entries in Android's widget list. Same buttons, different starting shape. */
+open class ButtonsProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        ids.forEach { HomeButtons.draw(context, it) }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        HomeButtons.draw(context, id)
+    }
+    override fun onDeleted(context: Context, ids: IntArray) {
+        ids.forEach { Mailboxes(context).forgetWidget(it) }
+    }
+}
+class SmallButtons : ButtonsProvider()
+class WideButtons : ButtonsProvider()
+class LargeButtons : ButtonsProvider()
+
+/** Every tap lands here. Not exported, so no other app can press the buttons. */
+class ButtonsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        when (val action = intent.action) {
+            HomeButtons.PLACED -> {
+                val box = intent.getStringExtra("box")
+                val boxes = Mailboxes(context)
+                if (id != AppWidgetManager.INVALID_APPWIDGET_ID && box != null && boxes.exists(box)) {
+                    boxes.setOwner(id, box)
+                    HomeButtons.draw(context, id)
+                }
+            }
+            HomeButtons.REDRAW, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> HomeButtons.drawAll(context)
+            else -> if (action != null && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                if (HomeButtons.tapped(context, id, action)) {
+                    // Logged out. Stay awake just long enough to close, then end the process: the key
+                    // only ever lives in the app's memory, and this is what makes that memory go away.
+                    goAsync()
+                    Handler(Looper.getMainLooper()).postDelayed({ Process.killProcess(Process.myPid()) }, 300)
+                }
+            }
+        }
+    }
+}
+
+object HomeButtons {
+    const val PLACED = "com.chaoscascade.command.widget.PLACED"
+    const val REDRAW = "com.chaoscascade.command.widget.REDRAW"
+    const val ROUTINES = "com.chaoscascade.command.widget.ROUTINES"
+
+    private const val CHECK = "check"
+    private const val YES = "yes"
+    private const val NO = "no"
+    private const val NUMBERS = "numbers"
+    private const val LESS = "less"
+    private const val MORE = "more"
+    private const val NEXT = "next"
+    private const val LOGOUT = "logout"
+
+    private const val ASK_MS = 10_000L      // a question is forgotten after this
+    private const val MESSAGE_MS = 20_000L  // an answer stays up this long
+    private const val NUMBERS_MS = 60_000L  // half-picked numbers are forgotten after this
+
+    /** Where one button set is in its little conversation. Memory only, and it always runs out. */
+    private sealed class Stage(val ms: Long) {
+        object AskCheck : Stage(ASK_MS)
+        object AskLogout : Stage(ASK_MS)
+        class Saved(val day: String) : Stage(MESSAGE_MS)
+        class Number(val day: String, val body: Int, val mind: Int?) : Stage(NUMBERS_MS)
+        class Message(val words: String) : Stage(MESSAGE_MS)
+    }
+    private class Talking(val stage: Stage, val until: Long)
+    private val talking = HashMap<Int, Talking>()
+    private val handler = Handler(Looper.getMainLooper())
+
+    private fun stage(id: Int): Stage? {
+        val t = talking[id] ?: return null
+        if (SystemClock.elapsedRealtime() < t.until) return t.stage
+        talking.remove(id)
+        return null
+    }
+
+    private fun say(context: Context, id: Int, stage: Stage?) {
+        if (stage == null) talking.remove(id)
+        else {
+            val ms = enoughTime(context, stage.ms)
+            talking[id] = Talking(stage, SystemClock.elapsedRealtime() + ms)
+            redrawAfter(context, ms + 200)
+        }
+        draw(context, id)
+    }
+
+    /** Longer for anyone who needs it: TalkBack users, and Android's own "time to take action" setting. */
+    private fun enoughTime(context: Context, ms: Long): Long {
+        val access = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val asked = if (Build.VERSION.SDK_INT >= 29)
+            access.getRecommendedTimeoutMillis(ms.toInt(), AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong() else ms
+        return if (access.isTouchExplorationEnabled) maxOf(asked, 30_000L) else asked
+    }
+
+    // ── taps ─────────────────────────────────────────────────────────────────────────
+
+    /** Does what the tap asked. Returns true when the app has to be closed now (log out). */
+    fun tapped(context: Context, id: Int, action: String): Boolean {
+        val boxes = Mailboxes(context)
+        val box = boxes.owner(id)?.takeIf { boxes.exists(it) }
+        if (box == null) { say(context, id, null); return false }
+        val stage = stage(id)
+        when (action) {
+            CHECK -> {
+                val day = Mailboxes.today()
+                say(context, id, if (boxes.shown(box)?.day == day) Stage.Saved(day) else Stage.AskCheck)
+            }
+            LOGOUT -> say(context, id, Stage.AskLogout)
+            NO -> say(context, id, null)
+            YES -> when (stage) {
+                is Stage.AskCheck -> checkIn(context, boxes, box, id)
+                is Stage.AskLogout -> return logOut(context, boxes, id)
+                else -> say(context, id, null) // the question ran out: nothing happens
+            }
+            NUMBERS -> say(context, id, (stage as? Stage.Saved)?.let { Stage.Number(it.day, 0, null) })
+            LESS, MORE -> say(context, id, (stage as? Stage.Number)?.let {
+                val step = if (action == MORE) 1 else -1
+                if (it.mind == null) Stage.Number(it.day, (it.body + step).coerceIn(-10, 10), null)
+                else Stage.Number(it.day, it.body, (it.mind + step).coerceIn(-10, 10))
+            })
+            NEXT -> when {
+                stage !is Stage.Number -> say(context, id, null)
+                stage.mind == null -> say(context, id, Stage.Number(stage.day, stage.body, 0))
+                else -> {
+                    val saved = boxes.drop(box) { TapSealer.numbersLetter(it, stage.day, System.currentTimeMillis(), stage.body, stage.mind) }
+                    say(context, id, Stage.Message(if (saved) Words.NUMBERS_SAVED else Words.NOT_SAVED))
+                }
+            }
+        }
+        return false
+    }
+
+    private fun checkIn(context: Context, boxes: Mailboxes, box: String, id: Int) {
+        val day = Mailboxes.today()
+        if (!boxes.drop(box) { TapSealer.checkLetter(it, day, System.currentTimeMillis()) }) {
+            say(context, id, Stage.Message(Words.NOT_SAVED))
+            return
+        }
+        // Showing is on: count it on the readable copy too. The app puts in the real number at the next unlock.
+        try {
+            boxes.shown(box)?.let { if (it.day < day) boxes.saveShown(box, it.count + 1, day) }
+        } catch (e: Exception) { /* the sealed tap is safe; the copy catches up at the next unlock */ }
+        say(context, id, Stage.Saved(day))
+        boxes.widgetsOf(box).filter { it != id }.forEach { draw(context, it) }
+    }
+
+    /** Clear what's readable first, then close the app. True = end the process now. */
+    private fun logOut(context: Context, boxes: Mailboxes, id: Int): Boolean {
+        talking.clear()
+        var cleared = true
+        for (box in boxes.all()) try { boxes.forgetShown(box) } catch (e: Exception) { cleared = false }
+        val wasOpen = AppState.unlocked
+        AppState.unlocked = false
+        AppState.wanted = null
+        val words = when {
+            !cleared -> Words.LOGGED_OUT_NOT_CLEARED
+            wasOpen -> Words.LOGGED_OUT
+            else -> Words.ALREADY_LOCKED
+        }
+        say(context, id, Stage.Message(words))
+        allIds(context).filter { it != id }.forEach { draw(context, it) }
+        // Also takes the app out of the recent-apps list, where its last screen would still be pictured.
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).appTasks.forEach {
+            try { it.finishAndRemoveTask() } catch (e: Exception) { /* already gone */ }
+        }
+        return true
+    }
+
+    // ── drawing ──────────────────────────────────────────────────────────────────────
+
+    private fun allIds(context: Context): List<Int> {
+        val m = AppWidgetManager.getInstance(context)
+        return SIZES.values
+            .flatMap { m.getAppWidgetIds(ComponentName(context, it)).toList() }
+    }
+
+    fun placed(context: Context, box: String): Int {
+        val boxes = Mailboxes(context)
+        return allIds(context).count { boxes.owner(it) == box }
+    }
+
+    fun drawAll(context: Context) = allIds(context).forEach { draw(context, it) }
+
+    fun draw(context: Context, id: Int) {
+        val manager = AppWidgetManager.getInstance(context)
+        val options = manager.getAppWidgetOptions(id)
+        val shape = shape(manager, id, options)
+        val v = RemoteViews(context.packageName, when (shape) {
+            Shape.TALL -> R.layout.hb_tall
+            Shape.WIDE -> R.layout.hb_wide
+            Shape.LARGE -> R.layout.hb_large
+        })
+        val boxes = Mailboxes(context)
+        val box = boxes.owner(id)?.takeIf { boxes.exists(it) }
+        val settings = box?.let { boxes.settings(it) }
+        val look = Look(v, settings?.optJSONObject("colours"))
+
+        for (each in listOf(R.id.hb_big, R.id.hb_words, R.id.hb_b2, R.id.hb_b3, R.id.hb_b4)) v.setViewVisibility(each, View.GONE)
+        if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.GONE)
+        v.setInt(R.id.hb_back, "setColorFilter", look.back)
+        val clear = settings?.optInt("clear", 0)?.coerceIn(0, 100) ?: 0
+        v.setInt(R.id.hb_back, "setImageAlpha", 255 * (100 - clear) / 100)
+
+        // A lock screen asked for this one. We told Android not to (res/xml), but if it happens: blank.
+        val onLockScreen = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, 0) ==
+            AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
+        if (onLockScreen) { manager.updateAppWidget(id, v); return }
+
+        if (box == null || settings == null || settings.optInt("v", 0) != 1) {
+            look.words(if (boxes.all().isEmpty() || boxes.owner(id) == Mailboxes.TURNED_OFF) Words.OFF else Words.NOT_SET_UP)
+            look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, "Open app", "Open the app", true, openApp(context, null))
+            manager.updateAppWidget(id, v)
+            return
+        }
+
+        val friendly = settings.optString("look") == "unicorn"
+        fun tap(action: String) = tapIntent(context, id, action)
+        fun left(text: String, spoken: String, strong: Boolean, action: String) =
+            look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, text, spoken, strong, tap(action))
+        fun last(text: String, spoken: String, strong: Boolean, action: String) {
+            if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.VISIBLE)
+            look.button(R.id.hb_b4, R.id.hb_b4_back, R.id.hb_b4_text, text, spoken, strong, tap(action))
+        }
+        fun right(text: String, spoken: String, strong: Boolean, action: String) =
+            if (shape == Shape.LARGE) last(text, spoken, strong, action) // there's room to stack the two
+            else look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, text, spoken, strong, tap(action))
+
+        when (val stage = stage(id)) {
+            null -> {
+                val shown = boxes.shown(box)
+                val lines = ArrayList<String>()
+                val spoken = ArrayList<String>()
+                val name = if (friendly) "I survived today" else "Check in"
+                val doneDay = shown?.day?.let { weekday(it) }
+                if (doneDay != null) { lines += "✓\u00A0$doneDay"; spoken += "$doneDay is checked" }
+                else { lines += name; spoken += name }
+                if (shown != null) {
+                    val days = (if (shown.count == 1) "1\u00A0day" else "${shown.count}\u00A0days") + (if (friendly) " survived" else "")
+                    lines += days; spoken += days
+                    redrawAtMidnight(context)
+                }
+                look.big(lines.joinToString("\n"), spoken.joinToString(". "), friendly, tap(CHECK))
+                look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, "Routines", "Open routines", false, openApp(context, ROUTINES))
+                right("Log out", "Log out", false, LOGOUT)
+            }
+            is Stage.AskCheck -> {
+                look.words(if (friendly) "You survived today?" else "Check in for today?")
+                left("Yes", "Yes, count today", true, YES)
+                right("Not yet", "Not yet", false, NO)
+            }
+            is Stage.AskLogout -> {
+                look.words("Log out?")
+                left("Yes, log out", "Yes, log out", true, YES)
+                right("No", "No, stay", false, NO)
+            }
+            is Stage.Saved -> {
+                look.words(if (friendly) Words.SAVED_FRIENDLY else Words.SAVED, friendly)
+                left("Add numbers", "Add two numbers, if you want to", false, NUMBERS)
+                right("Done", "Done", true, NO)
+            }
+            is Stage.Number -> {
+                val now = stage.mind ?: stage.body
+                val what = if (stage.mind == null) "Body" else "Mind"
+                val number = if (now > 0) "+$now" else if (now < 0) "−${-now}" else "0"
+                look.words("$what: $number\n0 = your usual")
+                left("−", "$what down one", false, LESS)
+                look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, "+", "$what up one", false, tap(MORE))
+                if (stage.mind != null) last("Save", "Save both numbers", true, NEXT)
+                else last("Next", "Next, mind", true, NEXT)
+            }
+            is Stage.Message -> {
+                look.words(stage.words)
+                right("OK", "OK", true, NO)
+            }
+        }
+        manager.updateAppWidget(id, v)
+    }
+
+    /** TALL is about 2 by 2, WIDE about 4 by 1, LARGE about 5 by 2. */
+    private enum class Shape { TALL, WIDE, LARGE }
+
+    /** Which one fits the room there is? Before Android has measured it, go by which one was picked. */
+    private fun shape(manager: AppWidgetManager, id: Int, options: Bundle): Shape {
+        // Held upright, a widget is as wide as MIN_WIDTH and as tall as MAX_HEIGHT.
+        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        if (width > 0 && height > 0) return when {
+            height < 130 -> Shape.WIDE
+            width >= 240 -> Shape.LARGE
+            else -> Shape.TALL
+        }
+        return when (manager.getAppWidgetInfo(id)?.provider?.className) {
+            WideButtons::class.java.name -> Shape.WIDE
+            LargeButtons::class.java.name -> Shape.LARGE
+            else -> Shape.TALL
+        }
+    }
+
+    /** "Friday", if that's today. Named by its day, so it's still true if the midnight redraw comes late. */
+    private fun weekday(day: String): String? {
+        val parts = day.split("-").mapNotNull { it.toIntOrNull() }
+        if (parts.size != 3) return null
+        if (day != Mailboxes.today()) return null
+        return SimpleDateFormat("EEEE", Locale.getDefault()).format(GregorianCalendar(parts[0], parts[1] - 1, parts[2], 12, 0).time)
+    }
+
+    /** The person's own theme colours (sent by the app), or Nova's Lavender Sky. */
+    private class Look(val v: RemoteViews, colours: org.json.JSONObject?) {
+        private val saved = colours ?: org.json.JSONObject()
+        private fun colour(name: String, otherwise: Long) = saved.optLong(name, otherwise).toInt()
+        val back = colour("back", 0xFF171221)
+        val ink = colour("ink", 0xFFFFF6EA)
+        val strong = colour("strong", 0xFFCBB4FF)
+        val strongInk = colour("strongInk", 0xFF171221)
+        val soft = colour("soft", 0xFF33243F)
+        val softInk = colour("softInk", 0xFFFFF6EA)
+
+        fun words(text: String, picture: Boolean = false) {
+            v.setViewVisibility(R.id.hb_words, View.VISIBLE)
+            v.setTextViewText(R.id.hb_words_text, text)
+            v.setTextColor(R.id.hb_words_text, ink)
+            v.setInt(R.id.hb_words_back, "setColorFilter", back) // its own backing, whatever the card does
+            v.setViewVisibility(R.id.hb_words_picture, if (picture) View.VISIBLE else View.GONE)
+        }
+        fun big(text: String, spoken: String, picture: Boolean, tap: PendingIntent) {
+            button(R.id.hb_big, R.id.hb_big_back, R.id.hb_big_text, text, spoken, true, tap)
+            v.setViewVisibility(R.id.hb_big_picture, if (picture) View.VISIBLE else View.GONE)
+        }
+        fun button(area: Int, back: Int, label: Int, text: String, spoken: String, strongly: Boolean, tap: PendingIntent) {
+            v.setViewVisibility(area, View.VISIBLE)
+            v.setInt(back, "setColorFilter", if (strongly) strong else soft)
+            v.setTextViewText(label, text)
+            v.setTextColor(label, if (strongly) strongInk else softInk)
+            // One word gets one line and shrinks to fit, so it never breaks in the middle ("Routine-s").
+            if (label != R.id.hb_big_text) v.setInt(label, "setMaxLines", if (' ' in text) 2 else 1)
+            v.setContentDescription(area, spoken)
+            v.setOnClickPendingIntent(area, tap)
+        }
+    }
+
+    // ── the plumbing ─────────────────────────────────────────────────────────────────
+
+    private fun tapIntent(context: Context, id: Int, action: String): PendingIntent = PendingIntent.getBroadcast(
+        context, 0,
+        Intent(context, ButtonsReceiver::class.java).setAction(action)
+            .setData(Uri.parse("button:$id/$action")) // keeps one button's tap from standing in for another's
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun openApp(context: Context, action: String?): PendingIntent = PendingIntent.getActivity(
+        context, 0,
+        Intent(context, MainActivity::class.java)
+            .setAction(action ?: Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun redrawIntent(context: Context, which: Int): PendingIntent = PendingIntent.getBroadcast(
+        context, which, Intent(context, ButtonsReceiver::class.java).setAction(REDRAW),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /**
+     * Put the ordinary buttons back once a question or a message has run out. Two ways, because
+     * Android may pause us in between. Even if both are late, an old "Yes" does nothing (see stage()).
+     */
+    private fun redrawAfter(context: Context, ms: Long) {
+        val app = context.applicationContext
+        handler.postDelayed({ drawAll(app) }, ms)
+        (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + ms, redrawIntent(app, 1))
+    }
+
+    private fun redrawAtMidnight(context: Context) {
+        val midnight = GregorianCalendar().apply {
+            add(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 30)
+        }
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .set(AlarmManager.RTC, midnight.timeInMillis, redrawIntent(context, 2))
+    }
+
+    // ── on and off ───────────────────────────────────────────────────────────────────
+
+    private val SIZES = mapOf(
+        "small" to SmallButtons::class.java, "wide" to WideButtons::class.java, "large" to LargeButtons::class.java)
+    private val PARTS = SIZES.values + ButtonsReceiver::class.java
+
+    /** Off means off: Android doesn't even list the buttons until this has been called. */
+    fun switchParts(context: Context, on: Boolean) {
+        for (part in PARTS) context.packageManager.setComponentEnabledSetting(
+            ComponentName(context, part),
+            if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+            PackageManager.DONT_KILL_APP,
+        )
+    }
+
+    fun cancelAlarms(context: Context) {
+        val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for (which in 1..2) redrawIntent(context, which).let { alarms.cancel(it); it.cancel() }
+    }
+
+    /** Ask the home screen to add a set. Null = asked; otherwise why not. */
+    fun askToPlace(context: Context, box: String, size: String): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "unsupported"
+        val manager = AppWidgetManager.getInstance(context)
+        if (!manager.isRequestPinAppWidgetSupported) return "unsupported"
+        val part = ComponentName(context, SIZES.getValue(size))
+        // Just switched on? Android needs a moment before it knows about the new entry.
+        if (manager.getInstalledProvidersForPackage(context.packageName, null).none { it.provider == part }) return "not-yet"
+        // Android fills in which button set was added, so this one has to stay changeable. It can
+        // only ever reach our own unexported receiver.
+        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val done = PendingIntent.getBroadcast(
+            context, 3 + SIZES.keys.indexOf(size),
+            Intent(context, ButtonsReceiver::class.java).setAction(PLACED).putExtra("box", box),
+            PendingIntent.FLAG_UPDATE_CURRENT or mutable,
+        )
+        return if (manager.requestPinAppWidget(part, null, done)) null else "unsupported"
+    }
+}
+
+/** The longer sentences, together so they can be read together. No health words in any of them. */
+object Words {
+    const val SAVED = "Saved. It gets counted when you next unlock the app."
+    const val SAVED_FRIENDLY = "You did it! Saved for your next unlock."
+    const val NUMBERS_SAVED = "Numbers saved for your next unlock."
+    const val NOT_SAVED = "NOT saved. Please open the app and check in there."
+    const val LOGGED_OUT = "Logged out. The app is closed."
+    const val ALREADY_LOCKED = "It was already locked."
+    const val LOGGED_OUT_NOT_CLEARED = "Logged out, but the count couldn't be cleared. Please remove these buttons."
+    const val OFF = "These buttons are turned off."
+    const val NOT_SET_UP = "Not set up yet. Open the app: Settings, Home screen buttons."
+}

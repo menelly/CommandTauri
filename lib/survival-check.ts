@@ -40,7 +40,7 @@
  */
 
 // Relative imports (not "@/…") so the plain-node golden tests can load this file.
-import { db } from './database/dexie-db'
+import { db, getDB, type ChaosCommandCenterDB } from './database/dexie-db'
 import { shouldPersist } from './pwa-mode'
 import { profileKeyId } from './profile-key'
 
@@ -177,6 +177,11 @@ export async function migrateSurvivalFromLocalStorage(pin: string | null): Promi
   }
 }
 
+/** Has the old total been carried over (or was there none)? Until then, nothing new gets added beside it. */
+export function survivalMigrationDone(pin: string | null): boolean {
+  try { return window.localStorage.getItem(lsKey(LS_MIGRATED, pin)) === '1' } catch { return false }
+}
+
 // ── read / write ────────────────────────────────────────────────────────────
 
 /**
@@ -219,6 +224,41 @@ export async function loadSurvivalState(pin: string | null): Promise<SurvivalSta
 }
 
 /**
+ * The one place a day's check gets written. Looks and adds in a single step, so two taps at the same
+ * moment (one in the app, one from the home screen buttons) can't leave two records for one day.
+ */
+export async function addCheckIfMissing(database: ChaosCommandCenterDB, day: string, checkedAt: string): Promise<boolean> {
+  return database.transaction('rw', database.daily_data, async () => {
+    const existing = await database.daily_data
+      .where('[date+category+subcategory]')
+      .equals([day, SURVIVAL_CATEGORY, CHECK_SUB])
+      .first()
+    if (existing) return false
+    const now = new Date().toISOString()
+    await database.daily_data.add({
+      date: day,
+      category: SURVIVAL_CATEGORY,
+      subcategory: CHECK_SUB,
+      content: { checked: true, checkedAt },
+      tags: [],
+      metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
+    })
+    return true
+  })
+}
+
+/** Keep the old localStorage copy in step after days arrived from the home screen buttons. */
+export function mirrorSurvival(pin: string | null, state: SurvivalState): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(lsKey(LS_COUNT, pin), String(state.count))
+    if (!state.checkedToday) return
+    window.localStorage.setItem(lsKey(LS_CHECKED, pin), 'true')
+    window.localStorage.setItem(lsKey(LS_DATE, pin), state.lastCheckedDate)
+  } catch { /* the database is the real record */ }
+}
+
+/**
  * Record that the user survived today. Idempotent per date — tapping twice
  * cannot inflate the count (the original relied on a `lastCheckedDate !== today`
  * guard in component state; this enforces it at the storage layer).
@@ -240,17 +280,7 @@ export async function recordSurvival(pin: string | null): Promise<SurvivalState>
 
   if (shouldPersist()) {
     try {
-      const existing = await getRow(today, CHECK_SUB)
-      if (!existing) {
-        await (db as any).daily_data.add({
-          date: today,
-          category: SURVIVAL_CATEGORY,
-          subcategory: CHECK_SUB,
-          content: { checked: true, checkedAt: now },
-          tags: [],
-          metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
-        })
-      }
+      await addCheckIfMissing(getDB(), today, now)
     } catch (e) {
       console.error('[survival] failed to record survival:', e)
     }

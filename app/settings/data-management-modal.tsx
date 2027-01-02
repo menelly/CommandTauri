@@ -192,7 +192,7 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
       const stuckAlarms = await cancelAllMedicationReminders()
       stopIfSomebodyElse()
       stuckAlarms.push(...await cancelAllAppointmentReminders())
-      const { openElsewhere } = await deleteProfile(activeNs) // checks again, and locks this profile
+      const { openElsewhere, buttonsLeft } = await deleteProfile(activeNs) // checks again, and locks this profile
       leaveAlarmsForNextSignIn(stuckAlarms)
       // Old session hints, so the app reopens at the locked screen.
       try {
@@ -212,6 +212,10 @@ export function DataManagementModal({ isOpen, onClose }: DataManagementModalProp
             (stuckAlarms.length === 1 ? 'one reminder' : `${stuckAlarms.length} reminders`) + ', so it may still pop up. ' +
             'We\'ll try again next time anyone signs in here. To stop it now, turn off notifications for ' +
             'Chaos Command in your phone\'s settings.\n\n'
+          : '') +
+        (buttonsLeft
+          ? '🔘 Your entries are gone, but this phone would not erase your home screen buttons. Please remove them from ' +
+            'your home screen now: press and hold them, then Remove. We\'ll try again next time anyone signs in here.\n\n'
           : '') +
         'The app will now return to the locked screen. Other PINs on this device are untouched.\n\n' +
         'Remember: if you synced this profile to another device, its copy is still there until you delete it there too.'

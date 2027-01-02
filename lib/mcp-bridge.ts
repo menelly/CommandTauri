@@ -97,6 +97,8 @@ const MAX_RECORDS = 400
 function isTombstoned(row: any): boolean {
   // 🔐 The Nightscout token is a key, not a log entry. For an AI helper that row doesn't exist.
   if (row?.subcategory === 'nightscout-settings') return true
+  // 🔘 Same for the key to the Android home screen buttons.
+  if (row?.subcategory === 'home-buttons') return true
   return Boolean(row?.metadata?.deleted_at)
 }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen only. Android 16 and up read res/xml-v36 instead, which also says "never on a lock screen". -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp" android:minHeight="110dp" android:targetCellWidth="2" android:targetCellHeight="2" android:minResizeWidth="110dp" android:minResizeHeight="110dp"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/hb_tall"
+    android:previewImage="@drawable/hb_icon"
+    android:description="@string/hb_about"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />

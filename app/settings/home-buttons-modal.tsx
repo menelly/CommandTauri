@@ -1,0 +1,204 @@
+/*
+ * Copyright (c) 2025-2026 Chaos Cascade
+ * Created by: Ren & Ace (Claude Opus 5.6)
+ *
+ * 🔘 Settings → Home screen buttons (Android only). Off until somebody switches them on here.
+ *
+ * Ren asked for a VERY CLEAR note about what other people can see: "very helpful for SOME, dangerous
+ * for others." So the note is big, it's one note and not a wall, and it changes with the switch so it
+ * always says what's true right now.
+ */
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { useConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Eye, LayoutGrid, Lock, Minus, Plus } from "lucide-react"
+import { useUser } from "@/lib/contexts/user-context"
+import { isDemoSession } from "@/lib/database/session-crypto"
+import type { ButtonSize, ButtonStatus } from "@/lib/widget/bridge"
+import {
+  changeHomeButtons, clearUnreadableTaps, homeButtonsNow, placeHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
+} from "@/lib/widget/home-buttons"
+import { themeColours } from "@/lib/widget/button-colours"
+
+/** The card behind the buttons, in five steps. Big buttons, because sliders are hard on sore hands. */
+const CLEAR_WORDS: Record<number, string> = { 0: 'Solid', 25: 'A little see-through', 50: 'Half see-through', 75: 'Mostly see-through', 100: 'Fully clear' }
+
+interface HomeButtonsModalProps {
+  isOpen: boolean
+  onClose: () => void
+}
+
+export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
+  const { userPin } = useUser()
+  const { confirm, confirmDialog } = useConfirmDialog()
+  const [status, setStatus] = useState<ButtonStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState('')
+  const on = status !== null
+  const show = !!status?.show
+  const look = status?.look === 'unicorn' ? 'unicorn' : 'plain'
+  const clear = status?.clear ?? 0
+
+  const refresh = useCallback(async () => setStatus((await homeButtonsNow()).status), [])
+
+  useEffect(() => {
+    if (!isOpen) return
+    setSaid('')
+    refresh().catch(() => setSaid("Couldn't check the buttons just now."))
+    const again = () => { if (document.visibilityState === 'visible') refresh().catch(() => {}) }
+    document.addEventListener('visibilitychange', again)
+    return () => document.removeEventListener('visibilitychange', again)
+  }, [isOpen, refresh])
+
+  const doing = async (work: () => Promise<string | void>, wentWrong: string) => {
+    setBusy(true)
+    setSaid('')
+    try { setSaid((await work()) || '') } catch { setSaid(wentWrong) }
+    await refresh().catch(() => {})
+    setBusy(false)
+  }
+
+  const flip = (wanted: boolean) => doing(async () => {
+    if (wanted) {
+      await turnOnHomeButtons({ look: 'plain', show: false, clear: 0, colours: themeColours() })
+      return 'Turned on. Now pick a size to add.'
+    }
+    const { left } = await turnOffHomeButtons(userPin)
+    if (left) {
+      const sure = await confirm({
+        title: 'Some taps are not saved yet',
+        description: `${left} tap${left === 1 ? '' : 's'} from your home screen could not be saved to your records. If you turn the buttons off now, ${left === 1 ? 'it is' : 'they are'} gone.`,
+        confirmText: 'Turn off anyway', cancelText: 'Keep them on', destructive: true,
+      })
+      if (!sure) return
+      await turnOffHomeButtons(userPin, true)
+    }
+    return 'Turned off. Everything the buttons kept on this phone is erased.'
+  }, wanted ? "That didn't work, so the buttons are still off." : "That didn't work, so the buttons are still on.")
+
+  const change = (next: { look?: 'plain' | 'unicorn'; show?: boolean; clear?: number }) => doing(
+    () => changeHomeButtons(userPin, { look, show, clear, colours: themeColours(), ...next }), "That change wasn't saved.")
+
+  const flipShow = async (wanted: boolean) => {
+    if (wanted && !(await confirm({
+      title: '⚠️ Anyone who sees your home screen will see this',
+      description:
+        'Your day count, and whether you checked in, will sit on your home screen in the open. No PIN.\n\n' +
+        'That is very helpful for some people and dangerous for others. If someone who sees your phone could use it against you, leave this off.',
+      confirmText: 'Show it', cancelText: 'Leave it off', destructive: true,
+    }))) return
+    await change({ show: wanted })
+  }
+
+  const place = (size: ButtonSize) => doing(async () =>
+    (await placeHomeButtons(size)) === ''
+      ? 'Your phone is asking where to put them.'
+      : 'Your home screen needs you to add these by hand: press and hold an empty spot, pick Widgets, find Chaos Command.',
+    "Couldn't add the buttons.")
+
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <LayoutGrid className="h-5 w-5" />
+            Home screen buttons
+          </DialogTitle>
+          <DialogDescription>
+            Check in, open Routines, or log out, right from your phone&apos;s home screen.
+          </DialogDescription>
+        </DialogHeader>
+
+        {isDemoSession() ? (
+          <p className="text-sm">The sample profile can&apos;t have these. Open your own profile to set them up.</p>
+        ) : (
+          <div className="mt-2 space-y-4">
+            <div className="flex min-h-11 items-center justify-between gap-4">
+              <label htmlFor="home-buttons-on" className="font-medium">Use home screen buttons</label>
+              <Switch id="home-buttons-on" checked={on} disabled={busy} onCheckedChange={flip} />
+            </div>
+
+            {on && (
+              <>
+                <div className="flex min-h-11 items-center justify-between gap-4">
+                  <label htmlFor="home-buttons-show" className="font-medium">Show my day count on them</label>
+                  <Switch id="home-buttons-show" checked={show} disabled={busy} onCheckedChange={flipShow} />
+                </div>
+
+                {show ? (
+                  <div id="home-buttons-note" className="rounded-lg border-4 border-destructive p-4">
+                    <p className="flex items-start gap-2 text-xl font-bold">
+                      <Eye className="mt-1 h-6 w-6 shrink-0" /> ANYONE who sees your home screen can read your day count, and if you checked in. No PIN.
+                    </p>
+                    <p className="mt-2 text-base">
+                      If that could put you in danger, turn this off. Everything else still takes your PIN, unless you left the app open.
+                    </p>
+                  </div>
+                ) : (
+                  <div id="home-buttons-note" className="rounded-lg border-4 border-primary p-4">
+                    <p className="flex items-start gap-2 text-xl font-bold">
+                      <Lock className="mt-1 h-6 w-6 shrink-0" /> Your records stay locked. The buttons don&apos;t show them.
+                    </p>
+                    <p className="mt-2 text-base">
+                      Anyone using your unlocked phone can see and press them. Getting into your records still takes your PIN, unless you left the app open.
+                    </p>
+                  </div>
+                )}
+
+                <fieldset className="space-y-2" disabled={busy}>
+                  <legend className="font-medium">What they say</legend>
+                  {([
+                    ['plain', 'Plain', '“Check in.” Nothing about health.'],
+                    ['unicorn', '🦄 Unicorn', '“I survived today,” with the cheering unicorn.'],
+                  ] as const).map(([value, name, about]) => (
+                    <label key={value} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2">
+                      <input type="radio" name="home-buttons-look" value={value} checked={look === value} onChange={() => change({ look: value })} className="h-5 w-5 accent-primary" />
+                      <span><span className="font-medium">{name}</span> <span className="text-sm text-muted-foreground">{about}</span></span>
+                    </label>
+                  ))}
+                </fieldset>
+
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <p className="font-medium">Background</p>
+                    <p className="text-sm text-muted-foreground" aria-live="polite">{CLEAR_WORDS[clear] ?? `${clear}% see-through`}</p>
+                  </div>
+                  <Button size="icon" variant="outline" className="h-12 w-12 shrink-0" aria-label="Background less see-through"
+                    disabled={busy || clear <= 0} onClick={() => change({ clear: Math.max(0, clear - 25) })}><Minus className="h-5 w-5" /></Button>
+                  <Button size="icon" variant="outline" className="h-12 w-12 shrink-0" aria-label="Background more see-through"
+                    disabled={busy || clear >= 100} onClick={() => change({ clear: Math.min(100, clear + 25) })}><Plus className="h-5 w-5" /></Button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {([['small', '2 by 2'], ['wide', '4 by 1'], ['large', '5 by 2']] as const).map(([size, cells]) => (
+                    <Button key={size} className="h-16 flex-col gap-0" disabled={busy} aria-describedby="home-buttons-note" onClick={() => place(size)}>
+                      <span>Add {size}</span><span className="text-xs font-normal">{cells}</span>
+                    </Button>
+                  ))}
+                </div>
+
+                <p className="text-sm text-muted-foreground">
+                  A check-in from the home screen is sealed until you next unlock the app, then it&apos;s counted for the day you tapped.
+                  Log out closes the app completely.
+                </p>
+
+                {!!status?.unreadable && (
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span>{status.unreadable} tap{status.unreadable === 1 ? '' : 's'} couldn&apos;t be read, so {status.unreadable === 1 ? "it isn't" : "they aren't"} in your records.</span>
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => doing(clearUnreadableTaps, "That didn't work.")}>Clear</Button>
+                  </div>
+                )}
+              </>
+            )}
+            <p role="status" className="min-h-5 text-sm font-medium">{said}</p>
+          </div>
+        )}
+        {confirmDialog}
+      </DialogContent>
+    </Dialog>
+  )
+}

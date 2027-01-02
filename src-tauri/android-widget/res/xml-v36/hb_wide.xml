@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 16 offers every widget to the lock screen unless it says not_keyguard. This one says it. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp" android:minHeight="60dp" android:targetCellWidth="4" android:targetCellHeight="1" android:minResizeWidth="220dp" android:minResizeHeight="60dp"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/hb_wide"
+    android:previewImage="@drawable/hb_icon"
+    android:description="@string/hb_about"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen|not_keyguard" />

@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White on purpose: HomeButtons.kt tints it with the person's theme. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#FFFFFFFF" /><corners android:radius="20dp" /></shape>

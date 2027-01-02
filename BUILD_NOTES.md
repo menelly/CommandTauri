@@ -50,3 +50,14 @@ Storefront drift is real: as of 2026-09-04 the Microsoft Store had shipped 1.0.5
 - The built binary is `app.exe`; the manifest declares `ChaosCommand.exe`. The script renames on
   staging. Left alone, the MSIX installs and then fails to launch — miserable to debug from
   Partner Center.
+
+## 🔘 Android home screen buttons (`src-tauri/android-widget/`)
+
+`src-tauri/gen/` isn't in git, so the button code lives in `src-tauri/android-widget/` and gets copied in.
+
+- **It happens by itself:** `npm run build` (which `tauri android build` runs) calls
+  `scripts/install-android-widget.mjs`. If the copy is missing or old, `src-tauri/build.rs` stops the
+  Android build and says so. Edit the files in `android-widget/`, never the copies in `gen/`.
+- **Changed `TapSealer.kt`?** Run `node scripts/widget-crosscheck.mjs`, then `npm test`. That's what proves
+  the app can still open what the buttons seal. `npm test` fails until you do.
+- **Windows, Mac, web:** nothing to do. None of this is compiled there.
