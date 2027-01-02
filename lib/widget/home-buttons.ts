@@ -276,6 +276,12 @@ export async function hideShownCount(): Promise<void> {
   await phone.hide()
 }
 
+/** The theme changed. Touches nothing but the colours. */
+export async function recolourHomeButtons(colours: Record<string, number>): Promise<void> {
+  const row = await readMailboxRow(getDB())
+  if (row) await homeButtons()?.recolour(row.box, colours)
+}
+
 /** Change the look or the showing switch. */
 export async function changeHomeButtons(pin: string | null, settings: ButtonSettings): Promise<void> {
   const phone = homeButtons()

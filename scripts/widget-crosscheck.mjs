@@ -5,6 +5,7 @@
  * 📮📬 widget-crosscheck.mjs: does the app really open what the home screen buttons seal?
  *
  * 1. makes a brand-new key pair   2. the REAL TapSealer.kt seals made-up taps with it
+ *    and the REAL Glass.kt darkens some colours
  * 3. saves them for lib/services/home-buttons.golden.test.ts, which opens them with the app's own code.
  * Run it whenever TapSealer.kt changes, then `npm test`. Needs an Android project (src-tauri/gen/android).
  */
@@ -23,9 +24,14 @@ const dir = mkdtempSync(join(tmpdir(), 'widget-crosscheck-'))
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 })
 writeFileSync(join(dir, 'key'), publicKey.export({ type: 'spki', format: 'der' }))
 
+// 🪟 and some colours for Glass.kt: theme colours, both Taupes, and the awkward ones (black, white, grey, yellow)
+const colours = ['ff1565c0', 'ffbbdefb', 'ffffffff', 'ff000000', 'ff808080', 'ffffff00', 'ffcbb4ff', 'ff33243f', 'ff171221',
+  'ff5d564b', 'ffdbd4c7', 'ffe2c49c', 'ff3a2c1f', 'ff00ff66', 'ffff69b4']
+writeFileSync(join(dir, 'colours'), colours.join('\n'))
+
 const windows = process.platform === 'win32'
 execFileSync(windows ? 'gradlew.bat' : './gradlew',
-  ['--project-dir', android, ':app:testUniversalDebugUnitTest', '--rerun', '--tests', '*TapSealerTest*', '-x', 'rustBuildUniversalDebug'],
+  ['--project-dir', android, ':app:testUniversalDebugUnitTest', '--rerun', '--tests', '*command.widget.*', '-x', 'rustBuildUniversalDebug'],
   { cwd: android, stdio: 'inherit', shell: windows, env: { ...process.env, WIDGET_CROSSCHECK_DIR: dir } })
 
 const read = name => {
@@ -37,6 +43,8 @@ writeFileSync('lib/widget/kotlin-sealed.fixture.json', JSON.stringify({
   sealedBy: createHash('sha256').update(readFileSync(SEALER, 'utf8').replace(/\r\n/g, '\n')).digest('hex'),
   box: '0123456789abcdef01234567',
   madeUpOpeningKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
+  glassBy: createHash('sha256').update(readFileSync(SEALER.replace('TapSealer', 'Glass'), 'utf8').replace(/\r\n/g, '\n')).digest('hex'),
+  glass: Buffer.from(read('glass'), 'base64').toString('utf8').split('\n'),
   check: read('check.tap'),
   numbers: read('numbers.tap'),
   change: read('change.tap'),

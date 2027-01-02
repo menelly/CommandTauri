@@ -100,6 +100,16 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         null
     }
 
+    /** Only the colours, whatever else is being changed at the same moment. */
+    @Command
+    fun recolour(invoke: Invoke) = answer(invoke) {
+        val box = box(invoke)
+        require(boxes.exists(box))
+        boxes.saveSettings(box, boxes.settings(box).put("colours", invoke.getArgs().getJSONObject("colours")))
+        HomeButtons.drawAll(activity)
+        null
+    }
+
     /** The readable copy. Refused (and erased) unless showing is switched on. */
     @Command
     fun show(invoke: Invoke) = answer(invoke) {

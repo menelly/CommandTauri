@@ -19,7 +19,7 @@ export interface ButtonSettings {
   show: boolean
   /** ...and today's Body and Mind numbers too? Only after the person said yes to wording that names them. */
   numbers: boolean
-  /** How see-through the card is: 0 = solid, 100 = fully clear. Buttons and words always stay solid. */
+  /** How see-through: 0 = solid, 100 = clear, in five steps (glass.ts). Clearer is also darker. */
   clear: number
   style: ButtonStyle
   colours: Record<string, number>
@@ -48,6 +48,8 @@ export interface HomeButtonsBridge {
   status(box: string): Promise<ButtonStatus>
   setup(box: string, key: string, settings: ButtonSettings): Promise<void>
   configure(box: string, settings: ButtonSettings): Promise<void>
+  /** Only the colours. So a theme refresh can never write an old choice back over a new one. */
+  recolour(box: string, colours: Record<string, number>): Promise<void>
   show(box: string, copy: ShownCopy): Promise<void>
   /** Erase every readable day count on this phone, until each person's next unlock. */
   hide(): Promise<void>
@@ -68,6 +70,7 @@ const android: HomeButtonsBridge = {
   status: box => call('status', { box }),
   setup: (box, key, settings) => call('setup', { box, key, ...settings }),
   configure: (box, settings) => call('configure', { box, ...settings }),
+  recolour: (box, colours) => call('recolour', { box, colours }),
   show: (box, copy) => call('show', { box, ...copy }),
   hide: () => call('hide', {}),
   take: async box => (await call<{ taps: SealedTap[] }>('take', { box })).taps,

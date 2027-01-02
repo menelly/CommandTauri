@@ -18,7 +18,7 @@ fn main() {
   tauri_build::try_build(tauri_build::Attributes::new().plugin(
     "widget",
     tauri_build::InlinedPlugin::new().commands(&[
-      "session", "status", "setup", "configure", "show", "hide", "take", "settle", "remove", "place",
+      "session", "status", "setup", "configure", "recolour", "show", "hide", "take", "settle", "remove", "place",
     ]),
   ))
   .expect("tauri build failed");

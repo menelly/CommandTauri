@@ -10,6 +10,11 @@
 export const LAVENDER_SKY: Record<string, number> = {
   back: 0xff171221, ink: 0xfffff6ea, strong: 0xffcbb4ff, strongInk: 0xff171221, soft: 0xff33243f, softInk: 0xfffff6ea,
 }
+/** The theme rooms "taupe" and "taupe-dark", for the preview in Settings. Taupe.kt has the same; a test compares them. */
+export const TAUPE: Record<'light' | 'dark', Record<string, number>> = {
+  light: { back: 0xffe7e3d9, ink: 0xff39342d, strong: 0xff5d564b, strongInk: 0xffffffff, soft: 0xffdbd4c7, softInk: 0xff39342d },
+  dark: { back: 0xff1e150e, ink: 0xffecdcc6, strong: 0xffe2c49c, strongInk: 0xff1e150e, soft: 0xff3a2c1f, softInk: 0xffecdcc6 },
+}
 const TOKENS: Record<string, string> = {
   back: '--card', ink: '--card-foreground', strong: '--primary', strongInk: '--primary-foreground',
   soft: '--secondary', softInk: '--secondary-foreground',

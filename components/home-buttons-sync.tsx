@@ -15,7 +15,7 @@ import { useUser } from '@/lib/contexts/user-context'
 import { useToast } from '@/hooks/use-toast'
 import { homeButtons } from '@/lib/widget/bridge'
 import {
-  answerNumbersQuestion, changeHomeButtons, homeButtonsNow, openNumbersQuestions, settingsOf, syncHomeButtons, type NumbersQuestion,
+  answerNumbersQuestion, openNumbersQuestions, recolourHomeButtons, syncHomeButtons, type NumbersQuestion,
 } from '@/lib/widget/home-buttons'
 import HomeButtonsQuestion from '@/components/home-buttons-question'
 import { SURVIVAL_CHANGED } from '@/lib/widget/changed'
@@ -54,9 +54,7 @@ export default function HomeButtonsSync() {
       }
       const colours = themeColours()
       if (JSON.stringify(colours) === lastColours) return
-      const { status } = await homeButtonsNow()
-      if (gone || !status) return
-      await changeHomeButtons(userPin, settingsOf(status, colours))
+      await recolourHomeButtons(colours)
       lastColours = JSON.stringify(colours)
     }
     const quietly = () => { catchUp().catch(() => console.warn('[home buttons] could not catch up; the taps are still waiting')) }

@@ -15,17 +15,31 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { useConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Eye, LayoutGrid, Lock, Minus, Plus } from "lucide-react"
+import { Eye, LayoutGrid, Lock } from "lucide-react"
 import { useUser } from "@/lib/contexts/user-context"
 import { isDemoSession } from "@/lib/database/session-crypto"
 import type { ButtonSettings, ButtonSize, ButtonStatus } from "@/lib/widget/bridge"
 import {
   changeHomeButtons, clearUnreadableTaps, homeButtonsNow, placeHomeButtons, settingsOf, turnOffHomeButtons, turnOnHomeButtons,
 } from "@/lib/widget/home-buttons"
-import { themeColours } from "@/lib/widget/button-colours"
+import { LAVENDER_SKY, TAUPE, themeColours } from "@/lib/widget/button-colours"
+import { BUTTON_SOLID, cssGlass, GLASS_STEPS, glassStep, glassTint, PANEL_SOLID } from "@/lib/widget/glass"
 
-/** The card behind the buttons, in five steps. Big buttons, because sliders are hard on sore hands. */
-const CLEAR_WORDS: Record<number, string> = { 0: 'Solid', 25: 'A little see-through', 50: 'Half see-through', 75: 'Mostly see-through', 100: 'Fully clear' }
+/** A tiny widget over a tiny wallpaper, so you can see what each step does before picking it. */
+function GlassPreview({ step, colours }: { step: number; colours: Record<string, number> }) {
+  const main = { backgroundColor: cssGlass(glassTint(colours.strong, step, 'main'), BUTTON_SOLID[step]) }
+  const other = { backgroundColor: cssGlass(glassTint(colours.soft, step, 'other'), BUTTON_SOLID[step]) }
+  const panel = step === 0 ? colours.back : glassTint(colours.strong, step, 'panel')
+  return (
+    <span aria-hidden="true" className="h-12 w-20 shrink-0 rounded p-1"
+      style={{ background: 'linear-gradient(115deg, #ffffff 0 30%, #f6b73c 30% 50%, #3aa17e 50% 72%, #1b2a4a 72%)' }}>
+      <span className="flex h-full w-full gap-1 rounded p-1" style={{ backgroundColor: cssGlass(panel, PANEL_SOLID[step]) }}>
+        <span className="flex-[1.5] rounded-sm" style={main} />
+        <span className="flex flex-1 flex-col gap-1"><span className="flex-1 rounded-sm" style={other} /><span className="flex-1 rounded-sm" style={other} /></span>
+      </span>
+    </span>
+  )
+}
 
 interface HomeButtonsModalProps {
   isOpen: boolean
@@ -43,12 +57,17 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
   const numbers = !!status?.numbers
   const { look, clear, style } = settingsOf(status, {})
   const taupe = style !== 'theme'
+  // For the little previews. 'Like my phone' shows whichever the phone is on now.
+  const [own, setOwn] = useState(LAVENDER_SKY)
+  const night = style === 'taupe-dark' || (style === 'taupe-auto' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const previewColours = taupe ? TAUPE[night ? 'dark' : 'light'] : own
 
   const refresh = useCallback(async () => setStatus((await homeButtonsNow()).status), [])
 
   useEffect(() => {
     if (!isOpen) return
     setSaid('')
+    setOwn(themeColours())
     refresh().catch(() => setSaid("Couldn't check the buttons just now."))
     const again = () => { if (document.visibilityState === 'visible') refresh().catch(() => {}) }
     document.addEventListener('visibilitychange', again)
@@ -191,16 +210,17 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                 </fieldset>
                 )}
 
-                <div className="flex items-center gap-2">
-                  <div className="flex-1">
-                    <p className="font-medium">Background</p>
-                    <p className="text-sm text-muted-foreground" aria-live="polite">{CLEAR_WORDS[clear] ?? `${clear}% see-through`}</p>
-                  </div>
-                  <Button size="icon" variant="outline" className="h-12 w-12 shrink-0" aria-label="Background less see-through"
-                    disabled={busy || clear <= 0} onClick={() => change({ clear: Math.max(0, clear - 25) })}><Minus className="h-5 w-5" /></Button>
-                  <Button size="icon" variant="outline" className="h-12 w-12 shrink-0" aria-label="Background more see-through"
-                    disabled={busy || clear >= 100} onClick={() => change({ clear: Math.min(100, clear + 25) })}><Plus className="h-5 w-5" /></Button>
-                </div>
+                <fieldset className="space-y-2" disabled={busy}>
+                  <legend className="font-medium">How see-through</legend>
+                  <p className="text-sm text-muted-foreground">Clearer is also darker and less bright. The words stay readable.</p>
+                  {GLASS_STEPS.map((name, step) => (
+                    <label key={name} className="flex min-h-14 cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2">
+                      <input type="radio" name="home-buttons-glass" value={step} checked={glassStep(clear) === step} onChange={() => change({ clear: step * 25 })} className="h-5 w-5 accent-primary" />
+                      <span className="flex-1 font-medium">{name}</span>
+                      <GlassPreview step={step} colours={previewColours} />
+                    </label>
+                  ))}
+                </fieldset>
 
                 <div className="grid grid-cols-3 gap-2">
                   {([['small', '2 by 2'], ['wide', '4 by 1'], ['large', '5 by 3']] as const).map(([size, cells]) => (

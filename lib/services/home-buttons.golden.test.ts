@@ -61,11 +61,12 @@ import { loadSurvivalState, recordSurvival, todayKey, undoSurvival } from '../su
 import { loadTouchBase, saveTouchBase } from '../touch-base'
 import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge, type ShownCopy } from '../widget/bridge'
 import {
-  answerNumbersQuestion, changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, openNumbersQuestions, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
+  answerNumbersQuestion, changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, openNumbersQuestions, recolourHomeButtons, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
 } from '../widget/home-buttons'
+import { BUTTON_SOLID, GLASS_STEPS, glassStep, glassTint, PANEL_SOLID, type GlassPart } from '../widget/glass'
 import { readMailboxRow } from '../widget/mailbox-row'
 import { ENVELOPE_BYTES, loadPrivateKey, newMailboxId, newMailboxKeys, openTap } from '../widget/tap-envelope'
-import { contrast, LAVENDER_SKY, readableOr } from '../widget/button-colours'
+import { contrast, LAVENDER_SKY, readableOr, TAUPE } from '../widget/button-colours'
 
 let passed = 0, failed = 0
 const say = console.log.bind(console)
@@ -92,6 +93,7 @@ class PretendPhone implements HomeButtonsBridge {
   }
   async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null }) }
   async configure(box: string, settings: ButtonSettings) { this.go('configure'); const b = this.boxes.get(box)!; b.settings = settings; if (!settings.show) b.shown = null }
+  async recolour(box: string, colours: Record<string, number>) { this.go('recolour'); const b = this.boxes.get(box)!; b.settings = { ...b.settings, colours } }
   async show(box: string, copy: ShownCopy) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { ...copy, numbers: b.settings.numbers ? copy.numbers : null } }
   async hide() { this.go('hide'); for (const b of this.boxes.values()) b.shown = null }
   async take(box: string) { this.go('take'); return [...this.boxes.get(box)!.taps].slice(0, 50).map(([name, envelope]) => ({ name, envelope })) }
@@ -432,6 +434,8 @@ async function main() {
   phone.show = show12
   await changeHomeButtons(PIN, { ...SETTINGS, show: false })
   check('off again: erased', box9.shown, null)
+  await recolourHomeButtons({ back: 1 })
+  check('a theme refresh changes the colours and nothing else', box9.settings, { ...SETTINGS, colours: { back: 1 } })
 
   say('\n12b. Logging out hides the count')
   await changeHomeButtons(PIN, { ...SETTINGS, show: true })
@@ -544,6 +548,40 @@ async function main() {
     check(`${name}: every pair of words and background is 4.5 to 1 or better`, [at('ink', 'back'), at('ink', 'card'), at('softInk', 'soft'), at('strongInk', 'strong')].filter(c => !(c >= 4.5)), [])
     check(`${name}: the border stands out from the card`, at('line', 'back') >= 3)
   }
+  const own = (i: number) => Object.fromEntries(Object.keys(TAUPE.light).map(k => [k, shades[k][i]]))
+  check('the previews in Settings use the same Taupe', [TAUPE.light, TAUPE.dark], [own(0), own(1)])
+
+  say('\n17c. Five steps from solid to clear')
+  const over = (c: number, solid: number, wall: number) => [16, 8, 0].reduce((sum, s) =>
+    (sum | (Math.round(((c >>> s) & 255) * solid / 255 + ((wall >>> s) & 255) * (1 - solid / 255)) << s)) >>> 0, 0xff000000)
+  check('the names, and older settings land on the nearest one', [GLASS_STEPS.length, [0, 12, 13, 25, 50, 75, 90, 100].map(glassStep)], [5, [0, 0, 1, 1, 2, 3, 4, 4]])
+  check('the panel goes away completely', PANEL_SOLID[4], 0)
+  const PARTS: GlassPart[] = ['main', 'other', 'words']
+  const themes: Record<string, number[]> = { 'light blue': [0xff1565c0, 0xffbbdefb], lavender: [0xffcbb4ff, 0xff33243f], black: [0xff000000, 0xff000000], white: [0xffffffff, 0xffffffff],
+    yellow: [0xffffff00, 0xffffffaa], taupe: [TAUPE.light.strong, TAUPE.light.soft], 'taupe dark': [TAUPE.dark.strong, TAUPE.dark.soft] }
+  for (const [name, colours] of Object.entries(themes)) {
+    const worst: number[] = []
+    let brighter = 0
+    for (const colour of colours) for (const part of PARTS) {
+      let before = part === 'words' ? 99 : 21 / contrast(0xffffffff, colour) // starting from Solid itself
+      for (let step = 1; step < 5; step++) {
+        const tint = glassTint(colour, step, part)
+        for (const wall of [0xffffffff, 0xff000000, 0xffffee00]) worst.push(contrast(0xffffffff, over(tint, BUTTON_SOLID[step], wall)))
+        const light = 21 / contrast(0xffffffff, tint)
+        if (light > before + 1e-9) brighter++
+        before = light
+      }
+    }
+    check(`${name}: white words are 4.5 to 1 or better at every step, over white, black and yellow`, worst.filter(c => !(c >= 4.5)), [])
+    check(`${name}: never brighter than the step before, Solid included`, brighter, 0)
+  }
+  check('a light theme really gets dark at the second step', contrast(0xffffffff, glassTint(0xffbbdefb, 1, 'other')) > 7)
+  const glassSource = readFileSync('src-tauri/android-widget/java/com/chaoscascade/command/widget/Glass.kt', 'utf8').replace(/\r\n/g, '\n')
+  check('the answers below come from the Glass.kt that is here now (if not: node scripts/widget-crosscheck.mjs)', nodeCrypto.createHash('sha256').update(glassSource).digest('hex'),
+    JSON.parse(readFileSync('lib/widget/kotlin-sealed.fixture.json', 'utf8')).glassBy)
+  const kotlinSays = (JSON.parse(readFileSync('lib/widget/kotlin-sealed.fixture.json', 'utf8')).glass as string[]).map(l => l.split(' '))
+  check('the widget and the preview make the same colours', [kotlinSays.length, kotlinSays.filter(([c, part, step, out]) => glassTint(parseInt(c, 16), +step, part as GlassPart) !== parseInt(out, 16))], [300, []])
+
   check('nothing chosen yet means: plain, hidden, solid, own theme', settingsOf(null, {}), SETTINGS)
   check('a choice is kept', settingsOf({ exists: true, style: 'taupe-auto', look: 'unicorn', show: true, clear: 50 }, {}), { look: 'unicorn', show: true, numbers: false, clear: 50, style: 'taupe-auto', colours: {} })
   check('numbers only ever show when showing is on', [settingsOf({ exists: true, show: false, numbers: true }, {}).numbers, settingsOf({ exists: true, show: true, numbers: true }, {}).numbers], [false, true])

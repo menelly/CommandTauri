@@ -9,6 +9,7 @@
     "widget:allow-status",
     "widget:allow-setup",
     "widget:allow-configure",
+    "widget:allow-recolour",
     "widget:allow-show",
     "widget:allow-hide",
     "widget:allow-take",

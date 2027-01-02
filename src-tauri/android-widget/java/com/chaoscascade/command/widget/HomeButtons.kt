@@ -10,8 +10,8 @@
  *     seconds. So a pocket pressing one place over and over does nothing.
  *   - 💬 "Saved" only ever appears after the tap is really on disk.
  *   - 👈👉 Nothing in here uses sideways swipes: a widget stack needs those for itself.
- *   - 🖼️ See-through fades the card only. Every button and every sentence keeps its own solid
- *     backing, so it can be read over any wallpaper.
+ *   - 🪟 Five steps from solid to clear (Glass.kt). Buttons become darker glass with white words, never
+ *     brighter, and can be read over any wallpaper. Answers that matter stay fully solid.
  *   - 🧘 Nothing blinks, loops or slides. The picture changes once, when you tap.
  */
 package com.chaoscascade.command.widget
@@ -297,13 +297,14 @@ object HomeButtons {
             else -> 2
         }
         val taupe = settings?.let { Taupe.of(it.optString("style")) }
-        val look = Look(context, v, settings?.optJSONObject("colours"), taupe, Room(context, shape, options, columns))
+        // Answers that matter never fade: "Log out?", "Saved", "NOT saved".
+        val firm = stage is Stage.AskLogout || stage is Stage.Saved || stage is Stage.Message
+        val look = Look(context, v, settings?.optJSONObject("colours"), taupe, Room(context, shape, options, columns),
+            Glass.step(settings?.optInt("clear", 0) ?: 0), firm)
 
         for (each in listOf(R.id.hb_big, R.id.hb_words, R.id.hb_b2, R.id.hb_b3, R.id.hb_b4)) v.setViewVisibility(each, View.GONE)
         if (shape.lastRow) v.setViewVisibility(R.id.hb_last_row, View.GONE)
-        look.surface(R.id.hb_back, R.id.hb_edge, look.back, look.line, R.drawable.hb_card)
-        val clear = settings?.optInt("clear", 0)?.coerceIn(0, 100) ?: 0
-        for (part in listOf(R.id.hb_back, R.id.hb_edge)) v.setInt(part, "setImageAlpha", 255 * (100 - clear) / 100)
+        look.panel()
 
         // A lock screen asked for this one. We told Android not to (res/xml), but if it happens: blank.
         val onLockScreen = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, 0) ==
@@ -312,7 +313,7 @@ object HomeButtons {
 
         if (box == null || settings == null || settings.optInt("v", 0) != 1) {
             look.words(if (boxes.all().isEmpty() || boxes.owner(id) == Mailboxes.TURNED_OFF) Words.OFF else Words.NOT_SET_UP)
-            look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, "Open app", "Open the app", true, openApp(context, null))
+            look.button(R.id.hb_b2, "Open app", "Open the app", true, openApp(context, null))
             manager.updateAppWidget(id, v)
             return
         }
@@ -320,14 +321,14 @@ object HomeButtons {
         val friendly = settings.optString("look") == "unicorn" && taupe == null // Taupe: always the plain words
         fun tap(action: String) = tapIntent(context, id, action)
         fun left(text: String, spoken: String, strong: Boolean, action: String) =
-            look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, text, spoken, strong, tap(action))
+            look.button(R.id.hb_b2, text, spoken, strong, tap(action))
         fun last(text: String, spoken: String, strong: Boolean, action: String) {
             if (shape.lastRow) v.setViewVisibility(R.id.hb_last_row, View.VISIBLE)
-            look.button(R.id.hb_b4, R.id.hb_b4_back, R.id.hb_b4_text, text, spoken, strong, tap(action))
+            look.button(R.id.hb_b4, text, spoken, strong, tap(action))
         }
         fun right(text: String, spoken: String, strong: Boolean, action: String) =
             if (shape == Shape.LARGE) last(text, spoken, strong, action) // there's room to stack the two
-            else look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, text, spoken, strong, tap(action))
+            else look.button(R.id.hb_b3, text, spoken, strong, tap(action))
 
         when (stage) {
             null -> {
@@ -344,7 +345,7 @@ object HomeButtons {
                     redrawAtMidnight(context)
                 }
                 look.big(lines.joinToString("\n"), spoken.joinToString(". "), friendly, tap(CHECK))
-                look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, "Routines", "Open routines", false, openApp(context, ROUTINES))
+                look.button(R.id.hb_b2, "Routines", "Open routines", false, openApp(context, ROUTINES))
                 right("Log out", "Log out", false, LOGOUT)
             }
             is Stage.AskCheck -> {
@@ -379,7 +380,7 @@ object HomeButtons {
                 val what = if (stage.onMind) "Mind" else "Body"
                 look.words("$what: ${signed(if (stage.onMind) stage.mind else stage.body)}\n0 = your usual")
                 left("−", "$what down one", false, LESS)
-                look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, "+", "$what up one", false, tap(MORE))
+                look.button(R.id.hb_b3, "+", "$what up one", false, tap(MORE))
                 if (stage.onMind) last("Save", "Save both numbers", true, NEXT)
                 else last("Next", "Next, mind", true, NEXT)
             }
@@ -392,8 +393,18 @@ object HomeButtons {
         manager.updateAppWidget(id, v)
     }
 
-    private val EDGES = mapOf(R.id.hb_big to R.id.hb_big_edge, R.id.hb_b2 to R.id.hb_b2_edge,
-        R.id.hb_b3 to R.id.hb_b3_edge, R.id.hb_b4 to R.id.hb_b4_edge)
+    private class PartsOf(val fill: Int, val edge: Int, val plain: Int, val lit: Int) {
+        operator fun component1() = fill
+        operator fun component2() = edge
+        operator fun component3() = plain
+        operator fun component4() = lit
+    }
+    private val PARTS_OF = mapOf(
+        R.id.hb_big to PartsOf(R.id.hb_big_back, R.id.hb_big_edge, R.id.hb_big_text, R.id.hb_big_lit),
+        R.id.hb_b2 to PartsOf(R.id.hb_b2_back, R.id.hb_b2_edge, R.id.hb_b2_text, R.id.hb_b2_lit),
+        R.id.hb_b3 to PartsOf(R.id.hb_b3_back, R.id.hb_b3_edge, R.id.hb_b3_text, R.id.hb_b3_lit),
+        R.id.hb_b4 to PartsOf(R.id.hb_b4_back, R.id.hb_b4_edge, R.id.hb_b4_text, R.id.hb_b4_lit),
+    )
 
     /** TALL is about 2 by 2, WIDE about 4 by 1, LARGE about 5 by 2, ROOMY about 5 by 3. */
     private enum class Shape(val lastRow: Boolean, val padding: Float) {
@@ -426,7 +437,8 @@ object HomeButtons {
     }
 
     /** The person's own theme colours (sent by the app), or Nova's Lavender Sky, or Taupe. */
-    private class Look(val context: Context, val v: RemoteViews, colours: org.json.JSONObject?, val taupe: Taupe?, val room: Room) {
+    private class Look(val context: Context, val v: RemoteViews, colours: org.json.JSONObject?, val taupe: Taupe?, val room: Room,
+                       val step: Int, val firm: Boolean) {
         private val saved = colours ?: org.json.JSONObject()
         private fun colour(name: String, otherwise: Long) = Shade(saved.optLong(name, otherwise).toInt())
         val back = taupe?.back ?: colour("back", 0xFF171221)
@@ -445,33 +457,66 @@ object HomeButtons {
             else v.setInt(view, how, if (dark) shade.night else shade.day)
         }
 
-        /** One flat area: rounded and plain, or (Taupe) square with a border. */
-        fun surface(fill: Int, edge: Int, colour: Shade, edgeColour: Shade, rounded: Int = R.drawable.hb_round) {
+        private fun tinted(shade: Shade, step: Int, part: Glass.Part) =
+            Shade(Glass.tint(shade.day, step, part), Glass.tint(shade.night, step, part))
+
+        /** One flat area: rounded and plain, or (Taupe) square with a border. `solid` is 0 to 255. */
+        private fun surface(fill: Int, edge: Int, colour: Shade, solid: Int, edgeColour: Shade?, rounded: Int = R.drawable.hb_round) {
             v.setImageViewResource(fill, if (taupe == null) rounded else R.drawable.hb_square)
             paint(fill, "setColorFilter", colour)
-            v.setViewVisibility(edge, if (taupe == null) View.GONE else View.VISIBLE)
+            v.setInt(fill, "setImageAlpha", solid)
+            v.setViewVisibility(edge, if (edgeColour == null) View.GONE else View.VISIBLE)
+            if (edgeColour == null) return
+            v.setImageViewResource(edge, if (taupe == null) R.drawable.hb_round_frame else R.drawable.hb_frame)
             paint(edge, "setColorFilter", edgeColour)
+            v.setInt(edge, "setImageAlpha", solid)
+        }
+
+        fun panel() {
+            val colour = if (step == 0) back else tinted(strong, step, Glass.Part.PANEL) // dark glass, also in a light theme
+            surface(R.id.hb_back, R.id.hb_edge, colour, Glass.PANEL[step], taupe?.line, R.drawable.hb_card)
+        }
+
+        /** White words with a shadow on glass, the theme's own words on anything solid. */
+        private fun write(plain: Int, lit: Int, text: String, ink: Shade, white: Boolean, room: Pair<Float, Float>, most: Float) {
+            val (on, off) = if (white) lit to plain else plain to lit
+            v.setViewVisibility(on, View.VISIBLE)
+            v.setViewVisibility(off, View.GONE)
+            v.setTextViewText(on, text)
+            v.setTextViewText(off, "")
+            if (!white) paint(on, "setTextColor", ink)
+            fit(on, text, room, most)
         }
 
         fun words(text: String, picture: Boolean = false) {
             v.setViewVisibility(R.id.hb_words, View.VISIBLE)
-            v.setTextViewText(R.id.hb_words_text, text)
-            paint(R.id.hb_words_text, "setTextColor", ink)
-            surface(R.id.hb_words_back, R.id.hb_words_edge, card, line) // its own backing, whatever the card does
+            val glass = step > 0
+            // Dark as the rest, but fully solid when it's an answer that matters.
+            val shade = if (glass) tinted(strong, if (firm) 1 else step, Glass.Part.WORDS) else card
+            surface(R.id.hb_words_back, R.id.hb_words_edge, shade, if (firm) 255 else Glass.BUTTON[step], taupe?.line)
             v.setViewVisibility(R.id.hb_words_picture, if (picture) View.VISIBLE else View.GONE)
-            fit(R.id.hb_words_text, text, room.big(picture), room.bigText)
+            v.setInt(R.id.hb_words_picture, "setImageAlpha", if (firm) 255 else Glass.PICTURE[step])
+            write(R.id.hb_words_text, R.id.hb_words_lit, text, ink, glass, room.big(picture), room.bigText)
         }
         fun big(text: String, spoken: String, picture: Boolean, tap: PendingIntent) {
-            button(R.id.hb_big, R.id.hb_big_back, R.id.hb_big_text, text, spoken, true, tap)
+            button(R.id.hb_big, text, spoken, true, tap, picture)
             v.setViewVisibility(R.id.hb_big_picture, if (picture) View.VISIBLE else View.GONE)
-            fit(R.id.hb_big_text, text, room.big(picture), room.bigText)
+            v.setInt(R.id.hb_big_picture, "setImageAlpha", Glass.PICTURE[step])
         }
-        fun button(area: Int, back: Int, label: Int, text: String, spoken: String, strongly: Boolean, tap: PendingIntent) {
+        fun button(area: Int, text: String, spoken: String, strongly: Boolean, tap: PendingIntent, picture: Boolean = false) {
+            val (fill, edge, plain, lit) = PARTS_OF.getValue(area)
             v.setViewVisibility(area, View.VISIBLE)
-            surface(back, EDGES.getValue(area), if (strongly) strong else soft, line)
-            v.setTextViewText(label, text)
-            paint(label, "setTextColor", if (strongly) strongInk else softInk)
-            if (area != R.id.hb_big) fit(label, text, room.button(area), if (text.length == 1) 32f else if (room.shape.padding > 12) 24f else 20f)
+            val theme = if (strongly) strong else soft
+            // On an answer that matters the main button keeps its own colour, so it can't be missed.
+            val glass = step > 0 && !(firm && strongly)
+            val shade = if (glass) tinted(theme, if (firm) 1 else step, if (strongly) Glass.Part.MAIN else Glass.Part.OTHER) else theme
+            val line = taupe?.line ?: if (glass && !firm && step >= 3) Shade(Glass.edge(strong.day), Glass.edge(strong.night)) else null
+            surface(fill, edge, shade, if (firm) 255 else Glass.BUTTON[step], line)
+            val (space, most) = when {
+                area == R.id.hb_big -> room.big(picture) to room.bigText
+                else -> room.button(area) to (if (text.length == 1) 32f else if (room.shape.padding > 12) 24f else 20f)
+            }
+            write(plain, lit, text, if (strongly) strongInk else softInk, glass, space, most)
             v.setContentDescription(area, spoken)
             v.setOnClickPendingIntent(area, tap)
         }
