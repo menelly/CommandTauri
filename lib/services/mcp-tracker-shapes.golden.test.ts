@@ -14,6 +14,8 @@ import {
   buildDiabetesEntry,
   resolveMedicationDoseTarget,
   mergeAdherenceDose,
+  pickMedicationByName,
+  slotBucket,
   describeMedicationProposal,
   applyMedicationEdit,
 } from './mcp-tracker-shapes'
@@ -146,6 +148,45 @@ const undoMorning = mergeAdherenceDose(
   bidMed,
 )
 assert('undoing last dose marks day empty so row can be deleted', undoMorning.ok && undoMorning.isEmptyDay === true)
+
+// 6b. ✋ A second dose never erases the first (made-up meds only!)
+const oneSlot = { id: 'med-2', name: 'Sampletrin', dose: '25 mg', reminderTimes: ['8:00 AM'] }
+const noSlot = { id: 'med-1', name: 'Examplol', dose: '10 mg', reminderTimes: [] as string[] }
+for (const med of [oneSlot, noSlot]) {
+  const am = mergeAdherenceDose(null, '2026-12-24', { medicationName: med.name }, '2026-12-24T13:00:00.000Z', med)
+  const day = am.ok ? am.content : null
+  const again = (entry: Record<string, unknown>, now: string) =>
+    mergeAdherenceDose(day, '2026-12-24', { medicationName: med.name, ...entry }, now, med)
+  const lunch = again({ time: 'lunch' }, '2026-12-24T17:00:00.000Z')
+  assert(`${med.name}: logging lunch does not overwrite the morning`, am.ok && lunch.ok === false && lunch.error.includes('2026-12-24T13:00:00.000Z'))
+  assert(`${med.name}: "skipped" does not erase a dose that was taken`, again({ action: 'skipped' }, '2026-12-24T17:00:00.000Z').ok === false)
+  assert(`${med.name}: sending the same dose twice is harmless`, again({}, '2026-12-24T13:00:00.000Z').ok === true)
+  assert(`${med.name}: undo still works`, again({ action: 'undo' }, '2026-12-24T17:00:00.000Z').ok === true)
+}
+const wasSkipped = mergeAdherenceDose(null, '2026-12-24', { medicationName: 'Sampletrin', action: 'skipped' }, '2026-12-24T13:00:00.000Z', oneSlot)
+assert('skipped, then taken after all, is fine', wasSkipped.ok && mergeAdherenceDose(wasSkipped.content, '2026-12-24', { medicationName: 'Sampletrin' }, '2026-12-24T15:00:00.000Z', oneSlot).ok)
+
+// 6c. 👯 The same medicine on the list twice, two strengths
+const bigAm = { id: 'a', name: 'Examplol', dose: '20 mg', reminderTimes: ['8:00 AM'] }
+const smallNoon = { id: 'b', name: 'Examplol', dose: '5 mg', reminderTimes: ['12:00 PM'] }
+const pickId = (dose?: string, time?: string, meds = [bigAm, smallNoon]) => {
+  const r = pickMedicationByName(meds, dose, time)
+  return r.ok ? r.med?.id : 'asks'
+}
+assert('the dose picks the right one, spaces or not', pickId('5mg') === 'b' && pickId('20 mg') === 'a')
+assert('the time picks the right one', pickId(undefined, '12:00 PM') === 'b' && pickId(undefined, 'lunch') === 'b' && pickId(undefined, 'morning') === 'a')
+assert('just the name asks instead of guessing', pickId() === 'asks')
+assert('a dose that matches neither asks instead of guessing', pickId('7 mg', 'lunch') === 'asks')
+assert('one on the list is still just that one', pickId(undefined, undefined, [bigAm]) === 'a' && pickId('7 mg', undefined, [bigAm]) === 'a')
+assert('none on the list is still allowed', pickId(undefined, undefined, []) === undefined)
+
+// 6d. 🕛 Noon is not evening
+const partsOfDay: [string, string][] = [
+  ['12:00 PM', 'afternoon'], ['1:30 p.m.', 'afternoon'], ['12:00 AM', 'morning'], ['8:00 AM', 'morning'], ['8am', 'morning'],
+  ['6:00 PM', 'evening'], ['8:00 PM', 'evening'], ['9:30 PM', 'bedtime'], ['20:00', 'evening'], ['8', 'morning'],
+  ['PM', 'evening'], ['With dinner', 'evening'], ['lunch', 'afternoon'], ['Afternoon', 'afternoon'], ['At bedtime', 'bedtime'], ['as needed', 'anytime'],
+]
+for (const [said, part] of partsOfDay) assert(`"${said}" is ${part}`, slotBucket(said) === part)
 
 // 7. Medication list proposal & edit audit history
 const prop = describeMedicationProposal('edit', 'Examplol', { id: 'med-3', dose: '10 mg' }, { id: 'hacked', dose: '15 mg' })

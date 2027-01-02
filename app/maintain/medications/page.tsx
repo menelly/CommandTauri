@@ -29,6 +29,7 @@ import { MEDICATION_KIND_META, medicationKind } from "@/lib/types/medication-typ
 import { formatDateForStorage, useDailyData, CATEGORIES, db } from "@/lib/database"
 import { ADHERENCE_SUBCATEGORY } from "@/lib/medications/adherence"
 import { MCP_DATA_CHANGED_EVENT } from "@/lib/mcp-bridge"
+import { slotBucket } from "@/lib/services/mcp-tracker-shapes"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -79,7 +80,8 @@ function readTakenMap(date: string): Record<string, string> {
 
 // Bucket a free-text time ("Morning", "8:00 AM", "With dinner", "PM"…) into a
 // time-of-day group so the daily list clusters instead of becoming one long
-// scroll. Keyword matches win; bare clock times fall back to hour ranges.
+// scroll. The sorting itself is
+// slotBucket, shared with the AI door.
 type TimeBucketKey = "morning" | "afternoon" | "evening" | "bedtime" | "anytime"
 
 const BUCKET_META: Record<TimeBucketKey, { label: string; order: number }> = {
@@ -91,24 +93,7 @@ const BUCKET_META: Record<TimeBucketKey, { label: string; order: number }> = {
 }
 
 function timeBucket(time?: string): TimeBucketKey {
-  if (!time) return "anytime"
-  const t = time.toLowerCase()
-  if (/bed|night|\bhs\b|qhs|before sleep/.test(t)) return "bedtime"
-  if (/morning|breakfast|wake|\bam\b|a\.m\./.test(t)) return "morning"
-  if (/noon|lunch|midday|afternoon/.test(t)) return "afternoon"
-  if (/evening|dinner|supper|\bpm\b|p\.m\./.test(t)) return "evening"
-  const m = t.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/)
-  if (m) {
-    let hr = parseInt(m[1], 10)
-    const ap = m[3]
-    if (ap === "pm" && hr < 12) hr += 12
-    if (ap === "am" && hr === 12) hr = 0
-    if (hr < 12) return "morning"
-    if (hr < 17) return "afternoon"
-    if (hr < 21) return "evening"
-    return "bedtime"
-  }
-  return "anytime"
+  return time ? slotBucket(time) : "anytime"
 }
 
 // A DOSE = one med at one time. A med with reminderTimes ["8:00 AM","8:00 PM"]

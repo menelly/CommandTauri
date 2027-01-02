@@ -224,16 +224,18 @@ export interface MatchedMedInfo {
   reminderTimes?: string[]
 }
 
-function slotBucket(timeStr: string): 'morning' | 'afternoon' | 'evening' | 'bedtime' | 'anytime' {
-  const t = timeStr.toLowerCase()
-  if (/bed|night|\bhs\b|qhs|before sleep/.test(t)) return 'bedtime'
-  if (/morning|breakfast|wake|\bam\b|a\.m\./.test(t)) return 'morning'
-  if (/noon|lunch|midday|afternoon/.test(t)) return 'afternoon'
-  if (/evening|dinner|supper|\bpm\b|p\.m\./.test(t)) return 'evening'
-  const m = t.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/)
-  if (m) {
-    let hr = parseInt(m[1], 10)
-    const ap = m[3]
+/**
+ * 🕛 Which part of the day is "8:00 AM", "With dinner" or "12:00 PM"?
+ *
+ * A real clock time is read first. We used to look for the letters "pm" before looking at the
+ * clock, so noon counted as evening: a 12:00 PM pill sat under Evening, and "lunch" never found it.
+ * The medicine page and the AI door both use this one, so they can't disagree.
+ */
+export function slotBucket(timeStr: string): 'morning' | 'afternoon' | 'evening' | 'bedtime' | 'anytime' {
+  const t = timeStr.toLowerCase().replace(/([ap])\.\s?m\b\.?/g, '$1m')
+  const clock = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/) || t.match(/\b(\d{1,2}):(\d{2})\b/)
+  const byHour = (hour: string, ap?: string) => {
+    let hr = parseInt(hour, 10)
     if (ap === 'pm' && hr < 12) hr += 12
     if (ap === 'am' && hr === 12) hr = 0
     if (hr < 12) return 'morning'
@@ -241,7 +243,13 @@ function slotBucket(timeStr: string): 'morning' | 'afternoon' | 'evening' | 'bed
     if (hr < 21) return 'evening'
     return 'bedtime'
   }
-  return 'anytime'
+  if (/bed|night|\bhs\b|qhs|before sleep/.test(t)) return 'bedtime'
+  if (clock) return byHour(clock[1], clock[3])
+  if (/morning|breakfast|wake|\bam\b/.test(t)) return 'morning'
+  if (/noon|lunch|midday/.test(t)) return 'afternoon'
+  if (/evening|dinner|supper|\bpm\b/.test(t)) return 'evening'
+  const bare = t.match(/(\d{1,2})/)
+  return bare ? byHour(bare[1]) : 'anytime'
 }
 
 /**
@@ -327,6 +335,45 @@ export function resolveMedicationDoseTarget(
 }
 
 /**
+ * 👯 Same medicine on the list twice? (A bigger one in the morning, a smaller one at lunch.)
+ *
+ * The AI only tells us a name, and we used to take whichever one we found first. So now the
+ * dose, then the time, has to point at exactly one of them, and otherwise we ask.
+ */
+export function pickMedicationByName(
+  sameName: MatchedMedInfo[],
+  dose?: unknown,
+  time?: unknown,
+): { ok: true; med: MatchedMedInfo | undefined } | { ok: false; error: string } {
+  if (sameName.length <= 1) return { ok: true, med: sameName[0] }
+
+  const tidy = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/\s+/g, '') : '')
+  const timesOf = (m: MatchedMedInfo) =>
+    (m.reminderTimes?.length ? m.reminderTimes : [m.time]).filter((t): t is string => Boolean(t?.trim()))
+
+  let left = sameName
+  if (tidy(dose)) {
+    left = left.filter(m => tidy(m.dose) === tidy(dose))
+  }
+  if (left.length > 1 && tidy(time)) {
+    const exact = left.filter(m => timesOf(m).some(t => tidy(t) === tidy(time)))
+    const bucket = slotBucket(String(time))
+    left = exact.length > 0
+      ? exact
+      : left.filter(m => bucket !== 'anytime' && timesOf(m).some(t => slotBucket(t) === bucket))
+  }
+  if (left.length === 1) return { ok: true, med: left[0] }
+
+  const list = sameName
+    .map(m => [m.dose || 'no dose saved', timesOf(m).join(', ') || 'no time saved'].join(' at '))
+    .join('; ')
+  return {
+    ok: false,
+    error: `Nothing was saved. ${sameName[0].name} is on the medication list ${sameName.length} times (${list}). Ask which one, then retry with its exact dose and time.`,
+  }
+}
+
+/**
  * Merge a single AI-logged medication dose action (`taken` | `skipped` | `undo`) into
  * a day's `{ date, expected, taken, skipped }` adherence record without overwriting
  * any other doses already logged that day.
@@ -384,6 +431,19 @@ export function mergeAdherenceDose(
   const { doseKey, displayName, slotTime } = target
   const skipped = { ...(base.skipped || {}) }
   const taken = { ...base.taken }
+
+  // ✋ One slot holds one dose. Writing over a dose that's already there would erase when it was
+  // really taken, so a second one is refused, out loud. Sending the very same dose twice is fine.
+  const already = taken[doseKey]
+  if (action !== 'undo' && already !== undefined && !(action === 'taken' && already === at)) {
+    return {
+      ok: false,
+      error:
+        `Nothing was changed. ${displayName} is already logged as taken${already ? ` (${already})` : ''} on ${base.date}, and it has one slot for that. ` +
+        'If this is a second dose, the medication needs another reminder time (or its own entry, if the dose is different): ask the user. ' +
+        'If the first one was logged wrong, use action "undo" on it and log it again.',
+    }
+  }
 
   if (action === 'undo') {
     delete taken[doseKey]

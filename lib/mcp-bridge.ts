@@ -45,6 +45,7 @@ import {
   parseDiabetesRowContent,
   buildDiabetesEntry,
   mergeAdherenceDose,
+  pickMedicationByName,
   describeMedicationProposal,
   applyMedicationEdit,
   type MatchedMedInfo,
@@ -463,14 +464,14 @@ export async function answerMcpRequest(
           const medQuery = rawEntry.medicationName.trim().toLowerCase()
           const allMedRows = (await database.daily_data.toArray())
             .filter(r => r.subcategory?.startsWith('medications-') && !isTombstoned(r))
-          let matchedMed: MatchedMedInfo | undefined
+          const sameName: MatchedMedInfo[] = []
           for (const mr of allMedRows) {
             const parsed = parseRowEntryContent(mr.content)
             if (!parsed || parsed.active === false) continue
             const brand = typeof parsed.brandName === 'string' ? parsed.brandName.trim() : ''
             const generic = typeof parsed.genericName === 'string' ? parsed.genericName.trim() : ''
             if (brand.toLowerCase() === medQuery || generic.toLowerCase() === medQuery) {
-              matchedMed = {
+              sameName.push({
                 id: parsed.id || mr.subcategory.replace(/^medications-/, ''),
                 name: brand || generic,
                 dose: typeof parsed.dose === 'string' ? parsed.dose : undefined,
@@ -478,10 +479,12 @@ export async function answerMcpRequest(
                 reminderTimes: Array.isArray(parsed.reminderTimes)
                   ? parsed.reminderTimes.filter((t: unknown): t is string => typeof t === 'string' && Boolean(t.trim()))
                   : [],
-              }
-              break
+              })
             }
           }
+          const picked = pickMedicationByName(sameName, rawEntry.dose, rawEntry.time)
+          if (picked.ok === false) throw new Error(picked.error)
+          const matchedMed = picked.med
 
           const existingRow = (await database.daily_data.where('date').equals(date).toArray())
             .find(r => r.category === 'tracker' && r.subcategory === 'medication-adherence' && !isTombstoned(r))
