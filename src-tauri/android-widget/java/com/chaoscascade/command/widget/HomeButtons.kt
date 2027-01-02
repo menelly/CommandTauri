@@ -265,6 +265,7 @@ object HomeButtons {
             Shape.TALL -> R.layout.hb_tall
             Shape.WIDE -> R.layout.hb_wide
             Shape.LARGE -> R.layout.hb_large
+            Shape.ROOMY -> R.layout.hb_roomy
         })
         val boxes = Mailboxes(context)
         val box = boxes.owner(id)?.takeIf { boxes.exists(it) }
@@ -279,7 +280,7 @@ object HomeButtons {
         val look = Look(context, v, settings?.optJSONObject("colours"), taupe, Room(context, shape, options, columns))
 
         for (each in listOf(R.id.hb_big, R.id.hb_words, R.id.hb_b2, R.id.hb_b3, R.id.hb_b4)) v.setViewVisibility(each, View.GONE)
-        if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.GONE)
+        if (shape.lastRow) v.setViewVisibility(R.id.hb_last_row, View.GONE)
         look.surface(R.id.hb_back, R.id.hb_edge, look.back, look.line, R.drawable.hb_card)
         val clear = settings?.optInt("clear", 0)?.coerceIn(0, 100) ?: 0
         for (part in listOf(R.id.hb_back, R.id.hb_edge)) v.setInt(part, "setImageAlpha", 255 * (100 - clear) / 100)
@@ -301,7 +302,7 @@ object HomeButtons {
         fun left(text: String, spoken: String, strong: Boolean, action: String) =
             look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, text, spoken, strong, tap(action))
         fun last(text: String, spoken: String, strong: Boolean, action: String) {
-            if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.VISIBLE)
+            if (shape.lastRow) v.setViewVisibility(R.id.hb_last_row, View.VISIBLE)
             look.button(R.id.hb_b4, R.id.hb_b4_back, R.id.hb_b4_text, text, spoken, strong, tap(action))
         }
         fun right(text: String, spoken: String, strong: Boolean, action: String) =
@@ -353,7 +354,8 @@ object HomeButtons {
             }
             is Stage.Message -> {
                 look.words(stage.words)
-                right("OK", "OK", true, NO)
+                // Alone in its row it takes the first place, so it lines up with the card above it.
+                if (shape == Shape.TALL || shape == Shape.ROOMY) left("OK", "OK", true, NO) else right("OK", "OK", true, NO)
             }
         }
         manager.updateAppWidget(id, v)
@@ -362,8 +364,10 @@ object HomeButtons {
     private val EDGES = mapOf(R.id.hb_big to R.id.hb_big_edge, R.id.hb_b2 to R.id.hb_b2_edge,
         R.id.hb_b3 to R.id.hb_b3_edge, R.id.hb_b4 to R.id.hb_b4_edge)
 
-    /** TALL is about 2 by 2, WIDE about 4 by 1, LARGE about 5 by 2. */
-    private enum class Shape { TALL, WIDE, LARGE }
+    /** TALL is about 2 by 2, WIDE about 4 by 1, LARGE about 5 by 2, ROOMY about 5 by 3. */
+    private enum class Shape(val lastRow: Boolean, val padding: Float) {
+        TALL(true, 12f), WIDE(false, 12f), LARGE(true, 16f), ROOMY(false, 16f)
+    }
 
     /** Which one fits the room there is? Before Android has measured it, go by which one was picked. */
     private fun shape(manager: AppWidgetManager, id: Int, options: Bundle): Shape {
@@ -372,12 +376,12 @@ object HomeButtons {
         val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
         if (width > 0 && height > 0) return when {
             height < 130 -> Shape.WIDE
-            width >= 240 -> Shape.LARGE
+            width >= 240 -> if (height >= 260) Shape.ROOMY else Shape.LARGE
             else -> Shape.TALL
         }
         return when (manager.getAppWidgetInfo(id)?.provider?.className) {
             WideButtons::class.java.name -> Shape.WIDE
-            LargeButtons::class.java.name -> Shape.LARGE
+            LargeButtons::class.java.name -> Shape.ROOMY
             else -> Shape.TALL
         }
     }
@@ -436,7 +440,7 @@ object HomeButtons {
             surface(back, EDGES.getValue(area), if (strongly) strong else soft, line)
             v.setTextViewText(label, text)
             paint(label, "setTextColor", if (strongly) strongInk else softInk)
-            if (area != R.id.hb_big) fit(label, text, room.button(area), if (text.length == 1) 32f else if (room.shape == Shape.LARGE) 24f else 20f)
+            if (area != R.id.hb_big) fit(label, text, room.button(area), if (text.length == 1) 32f else if (room.shape.padding > 12) 24f else 20f)
             v.setContentDescription(area, spoken)
             v.setOnClickPendingIntent(area, tap)
         }
@@ -449,22 +453,25 @@ object HomeButtons {
     private class Room(context: Context, val shape: Shape, options: Bundle, val columns: Int) {
         private val upright = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
         private val w = options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
-            .let { if (it > 0) it else when (shape) { Shape.TALL -> 140; Shape.WIDE -> 270; Shape.LARGE -> 340 } } - if (shape == Shape.LARGE) 16f else 12f
+            .let { if (it > 0) it else when (shape) { Shape.TALL -> 140; Shape.WIDE -> 270; else -> 340 } } - shape.padding
         private val h = options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-            .let { if (it > 0) it else when (shape) { Shape.TALL -> 160; Shape.WIDE -> 72; Shape.LARGE -> 170 } } - if (shape == Shape.LARGE) 16f else 12f
+            .let { if (it > 0) it else when (shape) { Shape.TALL -> 160; Shape.WIDE -> 72; Shape.LARGE -> 170; Shape.ROOMY -> 290 } } - shape.padding
         private val one = (w - 6 * columns) / (1.6f + columns) // WIDE: the width of one small button
         private val side = (w - 8) / 2.5f                      // LARGE: the width of the right-hand side
-        val bigText = if (shape == Shape.LARGE) 30f else 20f
+        private val row = (h - 8) / 2.6f                       // ROOMY: how tall the buttons are (the card is 1.6 times that)
+        val bigText = if (shape.padding > 12) 30f else 20f
 
         fun big(picture: Boolean): Pair<Float, Float> = when (shape) {
             Shape.TALL -> Pair(w - 8, (h - (if (columns == 3) 108 else 54) - 8) / (if (picture) 2.2f else 1f))
             Shape.WIDE -> Pair(1.6f * one - 8 - (if (picture) 40 else 0), h - 8)
             Shape.LARGE -> Pair(1.5f * side - 16 - (if (picture) 72 else 0), h - 16)
+            Shape.ROOMY -> Pair(w - 24 - (if (picture) 120 else 0), 1.6f * row - 24)
         }
         fun button(area: Int): Pair<Float, Float> = when (shape) {
             Shape.TALL -> Pair((if (area == R.id.hb_b4 || columns == 1) w else (w - 6) / 2) - 8, 46f)
             Shape.WIDE -> Pair(one - 8, h - 2)
             Shape.LARGE -> Pair((if (columns == 3 && area != R.id.hb_b4) (side - 8) / 2 else side) - 8, (h - 8) / 2 - 2)
+            Shape.ROOMY -> Pair((w - 8 * (columns - 1)) / columns - 8, row - 2)
         }
     }
 
@@ -474,11 +481,13 @@ object HomeButtons {
      */
     private fun Look.fit(view: Int, text: String, room: Pair<Float, Float>, most: Float) {
         val paint = TextPaint().apply { typeface = Typeface.DEFAULT_BOLD }
-        val wide = (room.first * 0.95f).coerceAtLeast(20f) // a little slack: phones have their own fonts
+        // In real pixels. Measured any smaller, every letter's width gets rounded and a long word comes out wrong.
+        val dot = context.resources.displayMetrics.density
+        val wide = (room.first * 0.95f).coerceAtLeast(20f) * dot // a little slack: phones have their own fonts
         var size = (most * context.resources.configuration.fontScale).coerceAtMost(48f)
         while (size > 9f) {
-            paint.textSize = size
-            val tallEnough = StaticLayout.Builder.obtain(text, 0, text.length, paint, wide.toInt()).build().height <= room.second * 0.92f
+            paint.textSize = size * dot
+            val tallEnough = StaticLayout.Builder.obtain(text, 0, text.length, paint, wide.toInt()).build().height <= room.second * 0.92f * dot
             if (tallEnough && text.split(' ', '\n').all { paint.measureText(it) <= wide }) break
             size -= 0.5f
         }

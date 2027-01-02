@@ -194,7 +194,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
-                  {([['small', '2 by 2'], ['wide', '4 by 1'], ['large', '5 by 2']] as const).map(([size, cells]) => (
+                  {([['small', '2 by 2'], ['wide', '4 by 1'], ['large', '5 by 3']] as const).map(([size, cells]) => (
                     <Button key={size} className="h-16 flex-col gap-0" disabled={busy} aria-describedby="home-buttons-note" onClick={() => place(size)}>
                       <span>Add {size}</span><span className="text-xs font-normal">{cells}</span>
                     </Button>

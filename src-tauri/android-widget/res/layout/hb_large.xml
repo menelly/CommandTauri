@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 🔘 The roomy shape, about 5 by 2 (a Samsung widget stack). One big area, and two tall buttons
+<!-- 🔘 The roomy shape, about 5 by 2. One big area, and two tall buttons
      stacked beside it. Filled in by HomeButtons.kt. -->
 <!-- Text sizes are set by Look.fit() in HomeButtons.kt: the biggest at which every whole word fits. -->
 <!-- clipToOutline tells Android the card brings its own corners, so Taupe can have square ones. -->
