@@ -13,7 +13,7 @@ import { useRouter } from 'next/navigation'
 import { useUser } from '@/lib/contexts/user-context'
 import { useToast } from '@/hooks/use-toast'
 import { homeButtons } from '@/lib/widget/bridge'
-import { changeHomeButtons, homeButtonsNow, syncHomeButtons } from '@/lib/widget/home-buttons'
+import { changeHomeButtons, homeButtonsNow, settingsOf, syncHomeButtons } from '@/lib/widget/home-buttons'
 import { themeColours } from '@/lib/widget/button-colours'
 
 /** Sent when a check-in changed somewhere else on the screen, so the others can catch up. */
@@ -45,9 +45,7 @@ export default function HomeButtonsSync() {
       if (JSON.stringify(colours) === lastColours) return
       const { status } = await homeButtonsNow()
       if (gone || !status) return
-      await changeHomeButtons(userPin, {
-        look: status.look === 'unicorn' ? 'unicorn' : 'plain', show: !!status.show, clear: status.clear ?? 0, colours,
-      })
+      await changeHomeButtons(userPin, settingsOf(status, colours))
       lastColours = JSON.stringify(colours)
     }
     const quietly = () => { catchUp().catch(() => console.warn('[home buttons] could not catch up; the taps are still waiting')) }

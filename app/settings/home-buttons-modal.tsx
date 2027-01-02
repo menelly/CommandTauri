@@ -18,9 +18,9 @@ import { useConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Eye, LayoutGrid, Lock, Minus, Plus } from "lucide-react"
 import { useUser } from "@/lib/contexts/user-context"
 import { isDemoSession } from "@/lib/database/session-crypto"
-import type { ButtonSize, ButtonStatus } from "@/lib/widget/bridge"
+import type { ButtonSettings, ButtonSize, ButtonStatus } from "@/lib/widget/bridge"
 import {
-  changeHomeButtons, clearUnreadableTaps, homeButtonsNow, placeHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
+  changeHomeButtons, clearUnreadableTaps, homeButtonsNow, placeHomeButtons, settingsOf, turnOffHomeButtons, turnOnHomeButtons,
 } from "@/lib/widget/home-buttons"
 import { themeColours } from "@/lib/widget/button-colours"
 
@@ -40,8 +40,8 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
   const [said, setSaid] = useState('')
   const on = status !== null
   const show = !!status?.show
-  const look = status?.look === 'unicorn' ? 'unicorn' : 'plain'
-  const clear = status?.clear ?? 0
+  const { look, clear, style } = settingsOf(status, {})
+  const taupe = style !== 'theme'
 
   const refresh = useCallback(async () => setStatus((await homeButtonsNow()).status), [])
 
@@ -64,7 +64,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
 
   const flip = (wanted: boolean) => doing(async () => {
     if (wanted) {
-      await turnOnHomeButtons({ look: 'plain', show: false, clear: 0, colours: themeColours() })
+      await turnOnHomeButtons(settingsOf(null, themeColours()))
       return 'Turned on. Now pick a size to add.'
     }
     const { left } = await turnOffHomeButtons(userPin)
@@ -80,8 +80,8 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
     return 'Turned off. Everything the buttons kept on this phone is erased.'
   }, wanted ? "That didn't work, so the buttons are still off." : "That didn't work, so the buttons are still on.")
 
-  const change = (next: { look?: 'plain' | 'unicorn'; show?: boolean; clear?: number }) => doing(
-    () => changeHomeButtons(userPin, { look, show, clear, colours: themeColours(), ...next }), "That change wasn't saved.")
+  const change = (next: Partial<ButtonSettings>) => doing(
+    () => changeHomeButtons(userPin, { ...settingsOf(status, themeColours()), ...next }), "That change wasn't saved.")
 
   const flipShow = async (wanted: boolean) => {
     if (wanted && !(await confirm({
@@ -137,6 +137,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                     <p className="mt-2 text-base">
                       If that could put you in danger, turn this off. Everything else still takes your PIN, unless you left the app open.
                     </p>
+                    <p className="mt-2 text-base">Logging out hides the count until you unlock again.</p>
                   </div>
                 ) : (
                   <div id="home-buttons-note" className="rounded-lg border-4 border-primary p-4">
@@ -150,6 +151,24 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                 )}
 
                 <fieldset className="space-y-2" disabled={busy}>
+                  <legend className="font-medium">Style</legend>
+                  {([
+                    ['theme', 'My theme', 'The colors you use in the app.'],
+                    ['taupe-light', 'Taupe, light', 'Flat, square, no pictures.'],
+                    ['taupe-dark', 'Taupe, dark', 'The same, in dark brown.'],
+                    ['taupe-auto', 'Taupe, like my phone', "Follows your phone's light or dark setting."],
+                  ] as const).map(([value, name, about]) => (
+                    <label key={value} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2">
+                      <input type="radio" name="home-buttons-style" value={value} checked={style === value} onChange={() => change({ style: value })} className="h-5 w-5 accent-primary" />
+                      <span><span className="font-medium">{name}</span> <span className="text-sm text-muted-foreground">{about}</span></span>
+                    </label>
+                  ))}
+                </fieldset>
+
+                {taupe ? (
+                  <p className="text-sm text-muted-foreground">Taupe always uses the plain words: “Check in.” Nothing about health.</p>
+                ) : (
+                <fieldset className="space-y-2" disabled={busy}>
                   <legend className="font-medium">What they say</legend>
                   {([
                     ['plain', 'Plain', '“Check in.” Nothing about health.'],
@@ -161,6 +180,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
                     </label>
                   ))}
                 </fieldset>
+                )}
 
                 <div className="flex items-center gap-2">
                   <div className="flex-1">
@@ -183,7 +203,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
 
                 <p className="text-sm text-muted-foreground">
                   A check-in from the home screen is sealed until you next unlock the app, then it&apos;s counted for the day you tapped.
-                  Log out closes the app completely.
+                  Their Log out button closes the app completely.
                 </p>
 
                 {!!status?.unreadable && (

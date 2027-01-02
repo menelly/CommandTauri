@@ -30,6 +30,7 @@ import { deriveSession, clearSessionKey, clearNamespacePointer } from '@/lib/dat
 import { migratePlaintextProfileIfNeeded } from '@/lib/database/migrate-to-encrypted'
 import { migrateProfileKeys, getPref } from '@/lib/prefs'
 import { clearLastLabParserDiagnostics } from '@/lib/services/lab-parser'
+import { hideShownCount } from '@/lib/widget/home-buttons'
 
 const LEGACY_PLAINTEXT_KEYS = [
   'chaos-lab-parser-last-trace',
@@ -133,7 +134,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     console.log('🔐 Profile unlocked (encrypted).')
   }
 
-  const logout = () => {
+  // 🔒 Lock: wipe the key and close the database. Everything that ends a session goes through here.
+  const lock = () => {
     // Close the current DB connection BEFORE clearing the session
     closeDB()
 
@@ -155,6 +157,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     console.log('🚪 Logged out - key wiped, DB closed, data preserved')
   }
 
+  // 🚪 Log out: somebody CHOSE to leave. Same as a lock, and a day count on the Android home screen
+  // goes away too. The automatic background lock below only locks.
+  const logout = () => {
+    lock()
+    hideShownCount().catch(() => console.warn('[home buttons] the day count could not be hidden'))
+  }
+
   const switchUser = () => {
     // Quick user switching without losing any data
     logout()
@@ -174,10 +183,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isLoggedIn) return
     if (getPref('chaos-auto-lock-background') !== 'true') return
-    const onHide = () => { if (document.visibilityState === 'hidden') logout() }
+    const onHide = () => { if (document.visibilityState === 'hidden') lock() }
     document.addEventListener('visibilitychange', onHide)
     return () => document.removeEventListener('visibilitychange', onHide)
-    // logout is stable within a render; re-subscribe only when login state flips.
+    // lock is stable within a render; re-subscribe only when login state flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn])
 

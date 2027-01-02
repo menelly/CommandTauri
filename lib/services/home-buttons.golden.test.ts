@@ -54,13 +54,13 @@ const real = { importKey: subtle.importKey.bind(subtle), encrypt: subtle.encrypt
   }
 }
 
-import { deriveSession, clearSessionKey, clearNamespacePointer, namespaceForPin } from '../database/session-crypto'
+import { deriveSession, clearSessionKey, clearNamespacePointer, getNamespaceId, namespaceForPin } from '../database/session-crypto'
 import { closeDB, deleteProfile, getDB, initializeDatabase } from '../database/dexie-db'
 import { exportAllData, importData } from '../database/migration-helper'
 import { loadSurvivalState, recordSurvival, todayKey, undoSurvival } from '../survival-check'
 import { loadTouchBase, saveTouchBase } from '../touch-base'
 import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge } from '../widget/bridge'
-import { changeHomeButtons, fileTap, homeButtonsNow, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons } from '../widget/home-buttons'
+import { changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons } from '../widget/home-buttons'
 import { readMailboxRow } from '../widget/mailbox-row'
 import { ENVELOPE_BYTES, loadPrivateKey, newMailboxId, newMailboxKeys, openTap } from '../widget/tap-envelope'
 import { contrast, LAVENDER_SKY, readableOr } from '../widget/button-colours'
@@ -86,11 +86,12 @@ class PretendPhone implements HomeButtonsBridge {
   async status(box: string) {
     this.go('status')
     const b = this.boxes.get(box)
-    return b ? { exists: true, show: b.settings.show, look: b.settings.look, clear: b.settings.clear, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
+    return b ? { exists: true, show: b.settings.show, look: b.settings.look, clear: b.settings.clear, style: b.settings.style, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
   }
   async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null }) }
   async configure(box: string, settings: ButtonSettings) { this.go('configure'); const b = this.boxes.get(box)!; b.settings = settings; if (!settings.show) b.shown = null }
   async show(box: string, count: number, day: string) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { count, day } }
+  async hide() { this.go('hide'); for (const b of this.boxes.values()) b.shown = null }
   async take(box: string) { this.go('take'); return [...this.boxes.get(box)!.taps].slice(0, 50).map(([name, envelope]) => ({ name, envelope })) }
   async settle(box: string, filed: string[], unreadable: string[]) {
     this.go('settle')
@@ -123,7 +124,7 @@ async function tap(letter: object, which = phone.only()) {
   which[1].taps.set(`${hex(16)}.tap`, envelope)
   return envelope
 }
-const SETTINGS: ButtonSettings = { look: 'plain', show: false, clear: 0, colours: {} }
+const SETTINGS: ButtonSettings = { look: 'plain', show: false, clear: 0, style: 'theme', colours: {} }
 const PIN = 'zq-alex-1', OTHER = 'zq-sam-2'
 async function unlock(pin: string) { await deriveSession(pin); await initializeDatabase() }
 function lock() { closeDB(); clearSessionKey(); clearNamespacePointer() }
@@ -308,13 +309,12 @@ async function main() {
   const theirBox = [...phone.boxes].find(([b]) => b !== b9)!
   await tap(checkOn('2026-06-01'), [b9, box9]) // the first person's button
   check("the other person's unlock doesn't touch it", [(await syncHomeButtons(OTHER)).filed, box9.taps.size, (await checks()).length], [0, 1, 0])
-  const switched = syncHomeButtons(OTHER)
   await tap(checkOn('2026-06-02'), theirBox)
-  await switched
   const slow = phone.take.bind(phone)
   phone.take = async b => { const t = await slow(b); lock(); await unlock(PIN); return t } // somebody else unlocks halfway through
-  await threw(() => syncHomeButtons(OTHER))
+  check('switching people in the middle stops the filing', await threw(() => syncHomeButtons(OTHER)))
   phone.take = slow
+  check('(and the first person really is the one unlocked now)', getNamespaceId(), ns)
   check("switching people in the middle files nothing in the wrong place", [(await checks()).includes('2026-06-02'), theirBox[1].taps.size], [false, 1])
   await syncHomeButtons(PIN)
   check('the first person gets their own', (await checks()).includes('2026-06-01'))
@@ -326,6 +326,44 @@ async function main() {
   check('on: it gets the real count', box9.shown, { count: now12.count, day: now12.lastCheckedDate })
   await changeHomeButtons(PIN, { ...SETTINGS, show: false })
   check('off again: erased', box9.shown, null)
+
+  say('\n12b. Logging out hides the count')
+  await changeHomeButtons(PIN, { ...SETTINGS, show: true })
+  await tap(checkOn('2026-06-20'), [b9, box9])
+  const waitingThen = box9.taps.size
+  lock()
+  await hideShownCount() // what user-context does right after locking
+  check('the readable copy is erased, with no key around', box9.shown, null)
+  check('the choice to show it, and the waiting taps, are kept', [box9.settings.show, box9.taps.size], [true, waitingThen])
+  check('a catch-up while locked does not bring it back', [(await syncHomeButtons(PIN)).on, box9.shown], [false, null])
+  await unlock(PIN)
+  await syncHomeButtons(PIN)
+  const back = await loadSurvivalState(PIN)
+  check('the next unlock brings it back, up to date', box9.shown, { count: back.count, day: back.lastCheckedDate })
+  const realShow = phone.show.bind(phone)
+  let goingOut: Promise<void> | null = null
+  phone.show = async (b, c, d) => { lock(); goingOut ??= hideShownCount(); await new Promise(r => setTimeout(r, 20)); return realShow(b, c, d) } // logged out at the worst moment
+  await syncHomeButtons(PIN)
+  await goingOut
+  phone.show = realShow
+  check('logging out halfway through a catch-up still ends up hidden', box9.shown, null)
+  box9.shown = { count: 1, day: '2026-06-20' }
+  const realHide = phone.hide.bind(phone)
+  let failedOnce = false
+  phone.hide = async () => { if (!failedOnce) { failedOnce = true; throw new Error('pretend trouble') } return realHide() }
+  await hideShownCount()
+  phone.hide = realHide
+  check('if erasing fails the first time, it tries again', [failedOnce, box9.shown], [true, null])
+  usePretendPhone(null)
+  check('anywhere but the Android app: nothing happens', (await hideShownCount()) === undefined)
+  usePretendPhone(phone)
+  const context = readFileSync('lib/contexts/user-context.tsx', 'utf8')
+  const bodyOf = (name: string) => context.match(new RegExp(`const ${name} = \\(\\) => \\{([\\s\\S]*?)\\n {2}\\}`))?.[1] ?? ''
+  check('log out locks and hides', [/\block\(\)/.test(bodyOf('logout')), /hideShownCount\(\)/.test(bodyOf('logout'))], [true, true])
+  check('switching person is a log out', /\blogout\(\)/.test(bodyOf('switchUser')))
+  check('the background lock only locks', [/'hidden'\) lock\(\)/.test(context), /'hidden'\) logout\(\)/.test(context), bodyOf('lock').length > 50, bodyOf('lock').includes('hideShownCount')], [true, false, true, false])
+  await unlock(PIN)
+  await changeHomeButtons(PIN, SETTINGS)
 
   say('\n13. Deleting a profile')
   await tap(checkOn('2026-07-01'), [b9, box9])
@@ -386,6 +424,22 @@ async function main() {
   check('black on white is 21 to 1', Math.round(contrast(0xff000000, 0xffffffff)), 21)
   check('pale on pale falls back', readableOr({ ...LAVENDER_SKY, ink: LAVENDER_SKY.back }), LAVENDER_SKY)
   check("a colour that couldn't be read falls back", readableOr({ ...LAVENDER_SKY, soft: NaN }), LAVENDER_SKY)
+
+  say('\n17b. Taupe')
+  const taupe = readFileSync('src-tauri/android-widget/java/com/chaoscascade/command/widget/Taupe.kt', 'utf8')
+  const shades = Object.fromEntries([...taupe.matchAll(/val (\w+) = pick\(0x(\w{8}), 0x(\w{8})\)/g)].map(m => [m[1], [parseInt(m[2], 16), parseInt(m[3], 16)]]))
+  const hexes = (i: number) => Object.fromEntries(Object.entries(shades).map(([k, v]) => [k, (v[i] & 0xffffff).toString(16).padStart(6, '0')]))
+  // The theme rooms' own values. If a room changes, change these and Taupe.kt together.
+  check('light is the room "taupe"', hexes(0), { back: 'e7e3d9', card: 'f2efe8', ink: '39342d', soft: 'dbd4c7', softInk: '39342d', strong: '5d564b', strongInk: 'ffffff', line: '937c53' })
+  check('dark is the room "taupe-dark"', hexes(1), { back: '1e150e', card: '2a1e14', ink: 'ecdcc6', soft: '3a2c1f', softInk: 'ecdcc6', strong: 'e2c49c', strongInk: '1e150e', line: 'a48a6f' })
+  for (const [i, name] of ['light', 'dark'].entries()) {
+    const at = (a: string, b: string) => contrast(shades[a][i], shades[b][i])
+    check(`${name}: every pair of words and background is 4.5 to 1 or better`, [at('ink', 'back'), at('ink', 'card'), at('softInk', 'soft'), at('strongInk', 'strong')].filter(c => !(c >= 4.5)), [])
+    check(`${name}: the border stands out from the card`, at('line', 'back') >= 3)
+  }
+  check('nothing chosen yet means: plain, hidden, solid, own theme', settingsOf(null, {}), SETTINGS)
+  check('a choice is kept', settingsOf({ exists: true, style: 'taupe-auto', look: 'unicorn', show: true, clear: 50 }, {}), { look: 'unicorn', show: true, clear: 50, style: 'taupe-auto', colours: {} })
+  check('a style nobody knows means: own theme', settingsOf({ exists: true, style: 'sparkles' }, {}).style, 'theme')
 
   say('\n18. Nothing personal in the log')
   check('no PIN, no profile id, no mailbox id', [PIN, OTHER, ns, b9, box].filter(s => logged.some(l => l.includes(s))), [])

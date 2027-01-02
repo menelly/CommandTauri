@@ -205,11 +205,26 @@ object HomeButtons {
         boxes.widgetsOf(box).filter { it != id }.forEach { draw(context, it) }
     }
 
+    /** Erase every readable copy on this phone. They come back at each person's next unlock. */
+    private fun forgetEveryShown(boxes: Mailboxes): Boolean {
+        var cleared = true
+        for (box in boxes.all()) try { boxes.forgetShown(box) } catch (e: Exception) { cleared = false }
+        return cleared
+    }
+
+    /** Somebody pressed Log out inside the app. Same meaning as the Log out button out here. */
+    fun hideShown(context: Context) {
+        val boxes = Mailboxes(context)
+        if (boxes.all().isEmpty()) return // the buttons are off: nothing to hide, nothing to draw
+        val cleared = forgetEveryShown(boxes)
+        drawAll(context)
+        check(cleared) { "could not erase a shown copy" }
+    }
+
     /** Clear what's readable first, then close the app. True = end the process now. */
     private fun logOut(context: Context, boxes: Mailboxes, id: Int): Boolean {
         talking.clear()
-        var cleared = true
-        for (box in boxes.all()) try { boxes.forgetShown(box) } catch (e: Exception) { cleared = false }
+        val cleared = forgetEveryShown(boxes)
         val wasOpen = AppState.unlocked
         AppState.unlocked = false
         AppState.wanted = null
@@ -260,13 +275,14 @@ object HomeButtons {
             stage is Stage.Number -> 3
             else -> 2
         }
-        val look = Look(context, v, settings?.optJSONObject("colours"), Room(context, shape, options, columns))
+        val taupe = settings?.let { Taupe.of(it.optString("style")) }
+        val look = Look(context, v, settings?.optJSONObject("colours"), taupe, Room(context, shape, options, columns))
 
         for (each in listOf(R.id.hb_big, R.id.hb_words, R.id.hb_b2, R.id.hb_b3, R.id.hb_b4)) v.setViewVisibility(each, View.GONE)
         if (shape != Shape.WIDE) v.setViewVisibility(R.id.hb_last_row, View.GONE)
-        v.setInt(R.id.hb_back, "setColorFilter", look.back)
+        look.surface(R.id.hb_back, R.id.hb_edge, look.back, look.line, R.drawable.hb_card)
         val clear = settings?.optInt("clear", 0)?.coerceIn(0, 100) ?: 0
-        v.setInt(R.id.hb_back, "setImageAlpha", 255 * (100 - clear) / 100)
+        for (part in listOf(R.id.hb_back, R.id.hb_edge)) v.setInt(part, "setImageAlpha", 255 * (100 - clear) / 100)
 
         // A lock screen asked for this one. We told Android not to (res/xml), but if it happens: blank.
         val onLockScreen = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, 0) ==
@@ -280,7 +296,7 @@ object HomeButtons {
             return
         }
 
-        val friendly = settings.optString("look") == "unicorn"
+        val friendly = settings.optString("look") == "unicorn" && taupe == null // Taupe: always the plain words
         fun tap(action: String) = tapIntent(context, id, action)
         fun left(text: String, spoken: String, strong: Boolean, action: String) =
             look.button(R.id.hb_b2, R.id.hb_b2_back, R.id.hb_b2_text, text, spoken, strong, tap(action))
@@ -299,7 +315,7 @@ object HomeButtons {
                 val spoken = ArrayList<String>()
                 val name = if (friendly) "I survived today" else "Check in"
                 val doneDay = shown?.day?.let { weekday(it) }
-                if (doneDay != null) { lines += "✓\u00A0$doneDay"; spoken += "$doneDay is checked" }
+                if (doneDay != null) { lines += if (taupe == null) "✓\u00A0$doneDay" else "$doneDay: checked"; spoken += "$doneDay is checked" }
                 else { lines += if (friendly) "☐\u00A0$name" else name; spoken += name } // an empty box: not checked yet
                 if (shown != null) {
                     val days = (if (shown.count == 1) "1\u00A0day" else "${shown.count}\u00A0days") + (if (friendly) " survived" else "")
@@ -343,6 +359,9 @@ object HomeButtons {
         manager.updateAppWidget(id, v)
     }
 
+    private val EDGES = mapOf(R.id.hb_big to R.id.hb_big_edge, R.id.hb_b2 to R.id.hb_b2_edge,
+        R.id.hb_b3 to R.id.hb_b3_edge, R.id.hb_b4 to R.id.hb_b4_edge)
+
     /** TALL is about 2 by 2, WIDE about 4 by 1, LARGE about 5 by 2. */
     private enum class Shape { TALL, WIDE, LARGE }
 
@@ -371,22 +390,39 @@ object HomeButtons {
         return SimpleDateFormat("EEEE", Locale.getDefault()).format(GregorianCalendar(parts[0], parts[1] - 1, parts[2], 12, 0).time)
     }
 
-    /** The person's own theme colours (sent by the app), or Nova's Lavender Sky. */
-    private class Look(val context: Context, val v: RemoteViews, colours: org.json.JSONObject?, val room: Room) {
+    /** The person's own theme colours (sent by the app), or Nova's Lavender Sky, or Taupe. */
+    private class Look(val context: Context, val v: RemoteViews, colours: org.json.JSONObject?, val taupe: Taupe?, val room: Room) {
         private val saved = colours ?: org.json.JSONObject()
-        private fun colour(name: String, otherwise: Long) = saved.optLong(name, otherwise).toInt()
-        val back = colour("back", 0xFF171221)
-        val ink = colour("ink", 0xFFFFF6EA)
-        val strong = colour("strong", 0xFFCBB4FF)
-        val strongInk = colour("strongInk", 0xFF171221)
-        val soft = colour("soft", 0xFF33243F)
-        val softInk = colour("softInk", 0xFFFFF6EA)
+        private fun colour(name: String, otherwise: Long) = Shade(saved.optLong(name, otherwise).toInt())
+        val back = taupe?.back ?: colour("back", 0xFF171221)
+        val card = taupe?.card ?: back
+        val ink = taupe?.ink ?: colour("ink", 0xFFFFF6EA)
+        val strong = taupe?.strong ?: colour("strong", 0xFFCBB4FF)
+        val strongInk = taupe?.strongInk ?: colour("strongInk", 0xFF171221)
+        val soft = taupe?.soft ?: colour("soft", 0xFF33243F)
+        val softInk = taupe?.softInk ?: colour("softInk", 0xFFFFF6EA)
+        val line = taupe?.line ?: back
+
+        /** Android 12 and up can hold a day and a night colour and switch by itself. Older: whichever it is now. */
+        private fun paint(view: Int, how: String, shade: Shade) {
+            val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            if (shade.day != shade.night && Build.VERSION.SDK_INT >= 31) v.setColorInt(view, how, shade.day, shade.night)
+            else v.setInt(view, how, if (dark) shade.night else shade.day)
+        }
+
+        /** One flat area: rounded and plain, or (Taupe) square with a border. */
+        fun surface(fill: Int, edge: Int, colour: Shade, edgeColour: Shade, rounded: Int = R.drawable.hb_round) {
+            v.setImageViewResource(fill, if (taupe == null) rounded else R.drawable.hb_square)
+            paint(fill, "setColorFilter", colour)
+            v.setViewVisibility(edge, if (taupe == null) View.GONE else View.VISIBLE)
+            paint(edge, "setColorFilter", edgeColour)
+        }
 
         fun words(text: String, picture: Boolean = false) {
             v.setViewVisibility(R.id.hb_words, View.VISIBLE)
             v.setTextViewText(R.id.hb_words_text, text)
-            v.setTextColor(R.id.hb_words_text, ink)
-            v.setInt(R.id.hb_words_back, "setColorFilter", back) // its own backing, whatever the card does
+            paint(R.id.hb_words_text, "setTextColor", ink)
+            surface(R.id.hb_words_back, R.id.hb_words_edge, card, line) // its own backing, whatever the card does
             v.setViewVisibility(R.id.hb_words_picture, if (picture) View.VISIBLE else View.GONE)
             fit(R.id.hb_words_text, text, room.big(picture), room.bigText)
         }
@@ -397,9 +433,9 @@ object HomeButtons {
         }
         fun button(area: Int, back: Int, label: Int, text: String, spoken: String, strongly: Boolean, tap: PendingIntent) {
             v.setViewVisibility(area, View.VISIBLE)
-            v.setInt(back, "setColorFilter", if (strongly) strong else soft)
+            surface(back, EDGES.getValue(area), if (strongly) strong else soft, line)
             v.setTextViewText(label, text)
-            v.setTextColor(label, if (strongly) strongInk else softInk)
+            paint(label, "setTextColor", if (strongly) strongInk else softInk)
             if (area != R.id.hb_big) fit(label, text, room.button(area), if (text.length == 1) 32f else if (room.shape == Shape.LARGE) 24f else 20f)
             v.setContentDescription(area, spoken)
             v.setOnClickPendingIntent(area, tap)

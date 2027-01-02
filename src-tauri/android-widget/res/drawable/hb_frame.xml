@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Taupe: a clear border. White on purpose, HomeButtons.kt tints it. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#00000000" /><stroke android:width="2dp" android:color="#FFFFFFFF" /></shape>

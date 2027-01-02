@@ -66,7 +66,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         else {
             val s = boxes.settings(box)
             JSObject().put("exists", true).put("show", s.optBoolean("show", false)).put("look", s.optString("look", "plain"))
-                .put("clear", s.optInt("clear", 0))
+                .put("clear", s.optInt("clear", 0)).put("style", s.optString("style", "theme"))
                 .put("placed", HomeButtons.placed(activity, box)).put("waiting", boxes.waiting(box).size)
                 .put("unreadable", boxes.unreadable(box))
         }
@@ -85,6 +85,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
     private fun settings(a: JSONObject): JSONObject = JSONObject().put("v", 1)
         .put("show", a.optBoolean("show", false))
         .put("look", if (a.optString("look") == "unicorn") "unicorn" else "plain")
+        .put("style", a.optString("style").takeIf { it in Taupe.STYLES } ?: "theme")
         .put("clear", a.optInt("clear", 0).coerceIn(0, 100))
         .put("colours", a.optJSONObject("colours") ?: JSONObject())
 
@@ -106,6 +107,13 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         val a = invoke.getArgs()
         boxes.saveShown(box, a.getInt("count"), a.optString("day", ""))
         HomeButtons.drawAll(activity)
+        null
+    }
+
+    /** Log out was pressed in the app: erase every readable copy until the next unlock. */
+    @Command
+    fun hide(invoke: Invoke) = answer(invoke) {
+        HomeButtons.hideShown(activity)
         null
     }
 

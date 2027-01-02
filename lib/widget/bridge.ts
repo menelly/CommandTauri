@@ -10,12 +10,16 @@
  */
 import { isNativeApp } from '../pwa-mode'
 
+/** 'theme' = the person's own colours. Taupe = flat, square, no pictures; 'taupe-auto' follows the phone. */
+export type ButtonStyle = 'theme' | 'taupe-light' | 'taupe-dark' | 'taupe-auto'
+
 export interface ButtonSettings {
   look: 'plain' | 'unicorn'
   /** May the home screen show the day count? That means a readable copy outside the PIN. */
   show: boolean
   /** How see-through the card is: 0 = solid, 100 = fully clear. Buttons and words always stay solid. */
   clear: number
+  style: ButtonStyle
   colours: Record<string, number>
 }
 export interface ButtonStatus {
@@ -23,6 +27,7 @@ export interface ButtonStatus {
   show?: boolean
   look?: string
   clear?: number
+  style?: string
   /** how many button sets are on the home screen */
   placed?: number
   /** sealed taps waiting to be filed */
@@ -39,6 +44,8 @@ export interface HomeButtonsBridge {
   setup(box: string, key: string, settings: ButtonSettings): Promise<void>
   configure(box: string, settings: ButtonSettings): Promise<void>
   show(box: string, count: number, day: string): Promise<void>
+  /** Erase every readable day count on this phone, until each person's next unlock. */
+  hide(): Promise<void>
   take(box: string): Promise<SealedTap[]>
   settle(box: string, filed: string[], unreadable: string[]): Promise<void>
   clearUnreadable(box: string): Promise<void>
@@ -57,6 +64,7 @@ const android: HomeButtonsBridge = {
   setup: (box, key, settings) => call('setup', { box, key, ...settings }),
   configure: (box, settings) => call('configure', { box, ...settings }),
   show: (box, count, day) => call('show', { box, count, day }),
+  hide: () => call('hide', {}),
   take: async box => (await call<{ taps: SealedTap[] }>('take', { box })).taps,
   settle: (box, filed, unreadable) => call('settle', { box, filed, unreadable }),
   clearUnreadable: box => call('settle', { box, filed: [], unreadable: [], clearUnreadable: true }),

@@ -23,13 +23,26 @@ import {
   addCheckIfMissing, loadSurvivalState, migrateSurvivalFromLocalStorage, mirrorSurvival, survivalMigrationDone,
 } from '../survival-check'
 import { fileTouchBaseNumbers } from '../touch-base'
-import { homeButtons, type ButtonSettings, type ButtonSize, type ButtonStatus } from './bridge'
+import { homeButtons, type ButtonSettings, type ButtonSize, type ButtonStatus, type ButtonStyle } from './bridge'
 import { forgetMailboxRow, readMailboxRow, saveMailboxRow, type MailboxRow } from './mailbox-row'
 import { removeLeftoverMailboxes } from './leftovers'
 import { loadPrivateKey, newMailboxId, newMailboxKeys, openTap, type Tap } from './tap-envelope'
 
 /** Could this profile use them at all? Only the Android app, and never the sample profile. */
 export const homeButtonsPossible = (): boolean => homeButtons() !== null && !isDemoSession() && shouldPersist()
+
+const STYLES: ButtonStyle[] = ['theme', 'taupe-light', 'taupe-dark', 'taupe-auto']
+
+/** The choices the phone is holding now, filled in with the safe ones where it has none. */
+export function settingsOf(status: ButtonStatus | null, colours: Record<string, number>): ButtonSettings {
+  return {
+    look: status?.look === 'unicorn' ? 'unicorn' : 'plain',
+    show: status?.show === true,
+    clear: status?.clear ?? 0,
+    style: STYLES.find(s => s === status?.style) ?? 'theme',
+    colours,
+  }
+}
 
 export interface ButtonsNow { on: boolean; status: ButtonStatus | null }
 
@@ -158,6 +171,24 @@ async function sync(pin: string | null): Promise<SyncResult> {
   if (result.filed) mirrorSurvival(pin, state)
   if (status.show) await phone.show(row.box, state.count, state.lastCheckedDate)
   return result
+}
+
+/**
+ * Somebody chose to log out, so a day count on the home screen goes away too, until the next unlock.
+ * Needs no key (by now there isn't one). It erases the readable copy itself, not just the drawing.
+ *
+ * NOT for the automatic lock in the background: that one fires every time you leave the app, so the
+ * count would never be there to see.
+ */
+export async function hideShownCount(): Promise<void> {
+  const phone = homeButtons()
+  if (!phone) return
+  const busy = running
+  try { await phone.hide() } catch { await phone.hide() } // one more try: this one matters
+  if (!busy) return
+  // A catch-up was halfway through and may have been about to put the count back. Erase it once more.
+  await busy.catch(() => {})
+  await phone.hide()
 }
 
 /** Change the look or the showing switch. */
