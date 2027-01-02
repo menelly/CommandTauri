@@ -39,6 +39,7 @@ writeFileSync('lib/widget/kotlin-sealed.fixture.json', JSON.stringify({
   madeUpOpeningKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
   check: read('check.tap'),
   numbers: read('numbers.tap'),
+  change: read('change.tap'),
 }, null, 2) + '\n')
 rmSync(dir, { recursive: true, force: true })
 console.log('✅ Sealed by Kotlin. Now run `npm test` to open them with the app code.')

@@ -21,7 +21,7 @@ const RSA = { name: 'RSA-OAEP', hash: 'SHA-256' } as const
 
 export type Tap =
   | { kind: 'check'; id: string; day: string; at: number }
-  | { kind: 'numbers'; id: string; day: string; at: number; body: number; mind: number }
+  | { kind: 'numbers'; id: string; day: string; at: number; body: number; mind: number; saw: { body: number; mind: number } | null }
 
 const toBase64 = (b: ArrayBuffer): string => btoa(Array.from(new Uint8Array(b), c => String.fromCharCode(c)).join(''))
 const fromBase64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0))
@@ -75,6 +75,9 @@ function readTap(j: any): Tap | null {
   if (!Number.isFinite(j.at) || Number.isNaN(new Date(j.at).getTime())) return null
   if (j.kind === 'check') return { kind: 'check', id: j.id, day: j.day, at: j.at }
   if (j.kind === 'numbers' && isScore(j.body) && isScore(j.mind))
-    return { kind: 'numbers', id: j.id, day: j.day, at: j.at, body: j.body, mind: j.mind }
+    return {
+      kind: 'numbers', id: j.id, day: j.day, at: j.at, body: j.body, mind: j.mind,
+      saw: isScore(j.sawBody) && isScore(j.sawMind) ? { body: j.sawBody, mind: j.sawMind } : null,
+    }
   return null
 }

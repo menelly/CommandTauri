@@ -6,7 +6,9 @@
  *
  *   no_backup/buttons/<mailbox id>/key            the PUBLIC key (it can lock, never open)
  *                                  settings.json  which look, which colours, is showing on?
- *                                  shown.json     the readable day count. ONLY when showing is on
+ *                                  shown.json     the readable day count, and today's two numbers if the
+ *                                                 person said yes to those. ONLY when showing is on
+ *                                  added          the day numbers were last added from here. A day, no numbers
  *                                  taps/…         sealed taps waiting for the next unlock
  *                                  bad/…          taps the app could not open
  *   no_backup/buttons/widgets.json                which button set belongs to which mailbox
@@ -48,7 +50,9 @@ class Mailboxes(context: Context) {
         }
     }
 
-    class Shown(val count: Int, val day: String)
+    class Numbers(val body: Int, val mind: Int)
+    /** `numbers` is only ever today's. */
+    class Shown(val count: Int, val day: String, val numbers: Numbers?)
 
     private fun dir(box: String): File {
         require(isBoxId(box)) { "not a mailbox id" }
@@ -78,12 +82,39 @@ class Mailboxes(context: Context) {
     fun shown(box: String): Shown? {
         if (!settings(box).optBoolean("show", false)) return null
         val j = read(File(dir(box), "shown.json")) ?: return null
-        return Shown(j.optInt("count", -1), j.optString("day", "")).takeIf { it.count >= 0 }
+        val count = j.optInt("count", -1)
+        val day = j.optString("day", "")
+        if (count < 0) return null
+        if (!j.has("body")) return Shown(count, day, null)
+        if (j.optString("numbersDay") == today() && settings(box).optBoolean("numbers", false))
+            return Shown(count, day, Numbers(j.getInt("body"), j.getInt("mind")))
+        // Yesterday's numbers (or no longer wanted): gone from the phone, not just from the picture.
+        try { saveShown(box, count, day, null) } catch (e: Exception) { /* still not shown; tried again next time */ }
+        return Shown(count, day, null)
     }
 
-    fun saveShown(box: String, count: Int, day: String) {
-        if (!settings(box).optBoolean("show", false)) { forgetShown(box); return }
-        write(File(dir(box), "shown.json"), JSONObject().put("count", count).put("day", day).toString().toByteArray())
+    fun saveShown(box: String, count: Int, day: String, numbers: Numbers?) {
+        val s = settings(box)
+        if (!s.optBoolean("show", false)) { forgetShown(box); return }
+        val j = JSONObject().put("count", count).put("day", day)
+        // Someone who switched showing on before the wording named the numbers hasn't said yes to them.
+        if (numbers != null && s.optBoolean("numbers", false))
+            j.put("numbersDay", today()).put("body", numbers.body).put("mind", numbers.mind)
+        write(File(dir(box), "shown.json"), j.toString().toByteArray())
+    }
+
+    // ── "did I already add numbers today?" (what the buttons did themselves, never what the app knows) ──
+
+    fun noteNumbersAdded(box: String) {
+        try { write(File(dir(box), "added"), today().toByteArray()) } catch (e: Exception) { /* only a courtesy */ }
+    }
+
+    fun addedNumbersToday(box: String): Boolean {
+        val f = File(dir(box), "added")
+        if (!f.isFile) return false
+        if (f.readText() == today()) return true
+        f.delete()
+        return false
     }
 
     fun forgetShown(box: String) {

@@ -17,6 +17,8 @@ export interface ButtonSettings {
   look: 'plain' | 'unicorn'
   /** May the home screen show the day count? That means a readable copy outside the PIN. */
   show: boolean
+  /** ...and today's Body and Mind numbers too? Only after the person said yes to wording that names them. */
+  numbers: boolean
   /** How see-through the card is: 0 = solid, 100 = fully clear. Buttons and words always stay solid. */
   clear: number
   style: ButtonStyle
@@ -25,6 +27,7 @@ export interface ButtonSettings {
 export interface ButtonStatus {
   exists: boolean
   show?: boolean
+  numbers?: boolean
   look?: string
   clear?: number
   style?: string
@@ -35,6 +38,8 @@ export interface ButtonStatus {
   /** taps that couldn't be opened */
   unreadable?: number
 }
+/** What the home screen may show, when the person chose that. */
+export interface ShownCopy { count: number; day: string; numbers: { day: string; body: number; mind: number } | null }
 export type ButtonSize = 'small' | 'wide' | 'large'
 export interface SealedTap { name: string; envelope: string }
 
@@ -43,7 +48,7 @@ export interface HomeButtonsBridge {
   status(box: string): Promise<ButtonStatus>
   setup(box: string, key: string, settings: ButtonSettings): Promise<void>
   configure(box: string, settings: ButtonSettings): Promise<void>
-  show(box: string, count: number, day: string): Promise<void>
+  show(box: string, copy: ShownCopy): Promise<void>
   /** Erase every readable day count on this phone, until each person's next unlock. */
   hide(): Promise<void>
   take(box: string): Promise<SealedTap[]>
@@ -63,7 +68,7 @@ const android: HomeButtonsBridge = {
   status: box => call('status', { box }),
   setup: (box, key, settings) => call('setup', { box, key, ...settings }),
   configure: (box, settings) => call('configure', { box, ...settings }),
-  show: (box, count, day) => call('show', { box, count, day }),
+  show: (box, copy) => call('show', { box, ...copy }),
   hide: () => call('hide', {}),
   take: async box => (await call<{ taps: SealedTap[] }>('take', { box })).taps,
   settle: (box, filed, unreadable) => call('settle', { box, filed, unreadable }),

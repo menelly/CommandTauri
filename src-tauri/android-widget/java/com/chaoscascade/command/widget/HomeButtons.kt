@@ -120,8 +120,10 @@ object HomeButtons {
     private sealed class Stage(val ms: Long) {
         object AskCheck : Stage(ASK_MS)
         object AskLogout : Stage(ASK_MS)
-        class Saved(val day: String) : Stage(MESSAGE_MS)
-        class Number(val day: String, val body: Int, val mind: Int?) : Stage(NUMBERS_MS)
+        /** `fresh` = just checked in from here. Otherwise the day was already checked. */
+        class Saved(val day: String, val fresh: Boolean) : Stage(MESSAGE_MS)
+        /** `saw` = today's numbers the person was shown before picking, if any. */
+        class Number(val day: String, val body: Int, val mind: Int, val onMind: Boolean, val saw: Mailboxes.Numbers?) : Stage(NUMBERS_MS)
         class Message(val words: String) : Stage(MESSAGE_MS)
     }
     private class Talking(val stage: Stage, val until: Long)
@@ -164,7 +166,7 @@ object HomeButtons {
         when (action) {
             CHECK -> {
                 val day = Mailboxes.today()
-                say(context, id, if (boxes.shown(box)?.day == day) Stage.Saved(day) else Stage.AskCheck)
+                say(context, id, if (boxes.shown(box)?.day == day) Stage.Saved(day, fresh = false) else Stage.AskCheck)
             }
             LOGOUT -> say(context, id, Stage.AskLogout)
             NO -> say(context, id, null)
@@ -173,23 +175,41 @@ object HomeButtons {
                 is Stage.AskLogout -> return logOut(context, boxes, id)
                 else -> say(context, id, null) // the question ran out: nothing happens
             }
-            NUMBERS -> say(context, id, (stage as? Stage.Saved)?.let { Stage.Number(it.day, 0, null) })
+            NUMBERS -> say(context, id, (stage as? Stage.Saved)?.let {
+                val now = todaysNumbers(boxes, box, it.day)
+                Stage.Number(it.day, now?.body ?: 0, now?.mind ?: 0, false, now) // a change starts from what's there
+            })
             LESS, MORE -> say(context, id, (stage as? Stage.Number)?.let {
                 val step = if (action == MORE) 1 else -1
-                if (it.mind == null) Stage.Number(it.day, (it.body + step).coerceIn(-10, 10), null)
-                else Stage.Number(it.day, it.body, (it.mind + step).coerceIn(-10, 10))
+                if (it.onMind) Stage.Number(it.day, it.body, (it.mind + step).coerceIn(-10, 10), true, it.saw)
+                else Stage.Number(it.day, (it.body + step).coerceIn(-10, 10), it.mind, false, it.saw)
             })
             NEXT -> when {
                 stage !is Stage.Number -> say(context, id, null)
-                stage.mind == null -> say(context, id, Stage.Number(stage.day, stage.body, 0))
-                else -> {
-                    val saved = boxes.drop(box) { TapSealer.numbersLetter(it, stage.day, System.currentTimeMillis(), stage.body, stage.mind) }
-                    say(context, id, Stage.Message(if (saved) Words.NUMBERS_SAVED else Words.NOT_SAVED))
-                }
+                !stage.onMind -> say(context, id, Stage.Number(stage.day, stage.body, stage.mind, true, stage.saw))
+                else -> saveNumbers(context, boxes, box, id, stage)
             }
         }
         return false
     }
+
+    /** Today's numbers, but only the ones on the readable copy. Otherwise the buttons don't know, and don't guess. */
+    private fun todaysNumbers(boxes: Mailboxes, box: String, day: String): Mailboxes.Numbers? =
+        if (day == Mailboxes.today()) boxes.shown(box)?.numbers else null
+
+    private fun saveNumbers(context: Context, boxes: Mailboxes, box: String, id: Int, pick: Stage.Number) {
+        val saw = pick.saw?.let { Pair(it.body, it.mind) }
+        val saved = boxes.drop(box) { TapSealer.numbersLetter(it, pick.day, System.currentTimeMillis(), pick.body, pick.mind, saw) }
+        if (saved && pick.day == Mailboxes.today()) {
+            boxes.noteNumbersAdded(box)
+            try {
+                boxes.shown(box)?.let { boxes.saveShown(box, it.count, it.day, Mailboxes.Numbers(pick.body, pick.mind)) }
+            } catch (e: Exception) { /* the sealed numbers are safe; the copy catches up at the next unlock */ }
+        }
+        say(context, id, Stage.Message(if (saved) Words.NUMBERS_SAVED else Words.NOT_SAVED))
+    }
+
+    private fun signed(n: Int) = if (n > 0) "+$n" else if (n < 0) "−${-n}" else "0"
 
     private fun checkIn(context: Context, boxes: Mailboxes, box: String, id: Int) {
         val day = Mailboxes.today()
@@ -199,9 +219,9 @@ object HomeButtons {
         }
         // Showing is on: count it on the readable copy too. The app puts in the real number at the next unlock.
         try {
-            boxes.shown(box)?.let { if (it.day < day) boxes.saveShown(box, it.count + 1, day) }
+            boxes.shown(box)?.let { if (it.day < day) boxes.saveShown(box, it.count + 1, day, it.numbers) }
         } catch (e: Exception) { /* the sealed tap is safe; the copy catches up at the next unlock */ }
-        say(context, id, Stage.Saved(day))
+        say(context, id, Stage.Saved(day, fresh = true))
         boxes.widgetsOf(box).filter { it != id }.forEach { draw(context, it) }
     }
 
@@ -338,18 +358,29 @@ object HomeButtons {
                 right("No", "No, stay", false, NO)
             }
             is Stage.Saved -> {
-                look.words(if (friendly) Words.SAVED_FRIENDLY else Words.SAVED, friendly)
-                left("Add numbers", "Add two numbers, if you want to", false, NUMBERS)
-                right("Done", "Done", true, NO)
+                val now = todaysNumbers(boxes, box, stage.day)
+                val already = now != null || (stage.day == Mailboxes.today() && boxes.addedNumbersToday(box))
+                val first = if (stage.fresh) "Saved. " else ""
+                when {
+                    now != null -> look.words("${first}Today: Body\u00A0${signed(now.body)}, Mind\u00A0${signed(now.mind)}")
+                    already -> look.words(first + Words.ALREADY_ADDED)
+                    !stage.fresh -> look.words(Words.CHECKED_ALREADY)
+                    else -> look.words(if (friendly) Words.SAVED_FRIENDLY else Words.SAVED, friendly)
+                }
+                if (already) {
+                    left("Change", "Change today's numbers", false, NUMBERS)
+                    right(if (now != null) "Keep" else "Leave it", "Keep today's numbers as they are", true, NO)
+                } else {
+                    left("Add numbers", "Add two numbers, if you want to", false, NUMBERS)
+                    right("Done", "Done", true, NO)
+                }
             }
             is Stage.Number -> {
-                val now = stage.mind ?: stage.body
-                val what = if (stage.mind == null) "Body" else "Mind"
-                val number = if (now > 0) "+$now" else if (now < 0) "−${-now}" else "0"
-                look.words("$what: $number\n0 = your usual")
+                val what = if (stage.onMind) "Mind" else "Body"
+                look.words("$what: ${signed(if (stage.onMind) stage.mind else stage.body)}\n0 = your usual")
                 left("−", "$what down one", false, LESS)
                 look.button(R.id.hb_b3, R.id.hb_b3_back, R.id.hb_b3_text, "+", "$what up one", false, tap(MORE))
-                if (stage.mind != null) last("Save", "Save both numbers", true, NEXT)
+                if (stage.onMind) last("Save", "Save both numbers", true, NEXT)
                 else last("Next", "Next, mind", true, NEXT)
             }
             is Stage.Message -> {
@@ -582,6 +613,8 @@ object HomeButtons {
 object Words {
     const val SAVED = "Saved. It gets counted when you next unlock the app."
     const val SAVED_FRIENDLY = "You did it! Saved for your next unlock."
+    const val CHECKED_ALREADY = "Already checked in today."
+    const val ALREADY_ADDED = "You already added numbers today."
     const val NUMBERS_SAVED = "Numbers saved for your next unlock."
     const val NOT_SAVED = "NOT saved. Please open the app and check in there."
     const val LOGGED_OUT = "Logged out. The app is closed."

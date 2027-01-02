@@ -40,6 +40,7 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
   const [said, setSaid] = useState('')
   const on = status !== null
   const show = !!status?.show
+  const numbers = !!status?.numbers
   const { look, clear, style } = settingsOf(status, {})
   const taupe = style !== 'theme'
 
@@ -83,15 +84,17 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
   const change = (next: Partial<ButtonSettings>) => doing(
     () => changeHomeButtons(userPin, { ...settingsOf(status, themeColours()), ...next }), "That change wasn't saved.")
 
+  /** The one clear warning. It names everything that will be on the home screen, and nothing shows before a yes. */
+  const confirmShowing = () => confirm({
+    title: '⚠️ Anyone who sees your home screen will see this',
+    description:
+      "Your day count, whether you checked in, and today's Body and Mind numbers will sit on your home screen in the open. No PIN.\n\n" +
+      'That is very helpful for some people and dangerous for others. If someone who sees your phone could use it against you, leave this off.',
+    confirmText: 'Show it', cancelText: 'Leave it off', destructive: true,
+  })
   const flipShow = async (wanted: boolean) => {
-    if (wanted && !(await confirm({
-      title: '⚠️ Anyone who sees your home screen will see this',
-      description:
-        'Your day count, and whether you checked in, will sit on your home screen in the open. No PIN.\n\n' +
-        'That is very helpful for some people and dangerous for others. If someone who sees your phone could use it against you, leave this off.',
-      confirmText: 'Show it', cancelText: 'Leave it off', destructive: true,
-    }))) return
-    await change({ show: wanted })
+    if (wanted && !(await confirmShowing())) return
+    await change({ show: wanted, numbers: wanted })
   }
 
   const place = (size: ButtonSize) => doing(async () =>
@@ -125,19 +128,25 @@ export function HomeButtonsModal({ isOpen, onClose }: HomeButtonsModalProps) {
             {on && (
               <>
                 <div className="flex min-h-11 items-center justify-between gap-4">
-                  <label htmlFor="home-buttons-show" className="font-medium">Show my day count on them</label>
+                  <label htmlFor="home-buttons-show" className="font-medium">Show my day count and numbers</label>
                   <Switch id="home-buttons-show" checked={show} disabled={busy} onCheckedChange={flipShow} />
                 </div>
 
                 {show ? (
                   <div id="home-buttons-note" className="rounded-lg border-4 border-destructive p-4">
                     <p className="flex items-start gap-2 text-xl font-bold">
-                      <Eye className="mt-1 h-6 w-6 shrink-0" /> ANYONE who sees your home screen can read your day count, and if you checked in. No PIN.
+                      <Eye className="mt-1 h-6 w-6 shrink-0" /> ANYONE who sees your home screen can read {numbers ? "your day count, whether you checked in, and today's Body and Mind numbers" : 'your day count, and whether you checked in'}. No PIN.
                     </p>
                     <p className="mt-2 text-base">
                       If that could put you in danger, turn this off. Everything else still takes your PIN, unless you left the app open.
                     </p>
-                    <p className="mt-2 text-base">Logging out hides the count until you unlock again.</p>
+                    <p className="mt-2 text-base">Logging out hides it all until you unlock again.</p>
+                    {!numbers && (
+                      <div className="mt-3 border-t border-border pt-3">
+                        <p className="text-base">New: today&apos;s Body and Mind numbers can show too, so you can check or change them out there. They don&apos;t show unless you say yes.</p>
+                        <Button variant="outline" className="mt-2 h-12" disabled={busy} onClick={async () => { if (await confirmShowing()) await change({ show: true, numbers: true }) }}>Show the numbers too</Button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div id="home-buttons-note" className="rounded-lg border-4 border-primary p-4">

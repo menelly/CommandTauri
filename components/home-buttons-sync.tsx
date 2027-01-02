@@ -4,25 +4,34 @@
  *
  * 🔘 Runs while somebody is unlocked, on Android only: files taps from the home screen buttons, keeps
  * their colours (and the day count, if that's switched on) up to date, and takes you to Routines when
- * that's the button you came in through. Shows nothing. If the buttons are off it only asks once.
+ * that's the button you came in through. Shows nothing, except "which should stay?" when numbers picked
+ * out there differ from the ones already in the app.
  */
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useUser } from '@/lib/contexts/user-context'
 import { useToast } from '@/hooks/use-toast'
 import { homeButtons } from '@/lib/widget/bridge'
-import { changeHomeButtons, homeButtonsNow, settingsOf, syncHomeButtons } from '@/lib/widget/home-buttons'
+import {
+  answerNumbersQuestion, changeHomeButtons, homeButtonsNow, openNumbersQuestions, settingsOf, syncHomeButtons, type NumbersQuestion,
+} from '@/lib/widget/home-buttons'
+import HomeButtonsQuestion from '@/components/home-buttons-question'
+import { SURVIVAL_CHANGED } from '@/lib/widget/changed'
 import { themeColours } from '@/lib/widget/button-colours'
-
-/** Sent when a check-in changed somewhere else on the screen, so the others can catch up. */
-export const SURVIVAL_CHANGED = 'chaos-survival-changed'
 
 export default function HomeButtonsSync() {
   const { userPin } = useUser()
   const { toast } = useToast()
   const router = useRouter()
+  const [question, setQuestion] = useState<NumbersQuestion | null>(null)
+  const later = useRef(new Set<string>()) // closed without an answer: not again until the next unlock
+
+  const askNext = useCallback(async () => {
+    const open = await openNumbersQuestions()
+    setQuestion(open.find(q => !later.current.has(q.day + q.home.at)) ?? null)
+  }, [])
 
   useEffect(() => {
     const phone = homeButtons()
@@ -32,6 +41,8 @@ export default function HomeButtonsSync() {
 
     const catchUp = async () => {
       const { on, filed, unreadable } = await syncHomeButtons(userPin)
+      if (gone) return
+      await askNext() // also when the buttons were switched off meanwhile: an open question is still open
       if (gone || !on) return
       if (filed) window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED, { detail: 'from-buttons' }))
       if (unreadable) {
@@ -72,7 +83,23 @@ export default function HomeButtonsSync() {
       window.removeEventListener(SURVIVAL_CHANGED, onChange)
       void phone.session(false).catch(() => {})
     }
-  }, [userPin, router, toast])
+  }, [userPin, router, toast, askNext])
 
-  return null
+  if (!question) return null
+  return (
+    <HomeButtonsQuestion
+      key={question.day + question.home.at}
+      question={question}
+      onLater={() => { later.current.add(question.day + question.home.at); void askNext().catch(() => setQuestion(null)) }}
+      onAnswer={keep => {
+        answerNumbersQuestion(question, keep)
+          .then(() => { window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED, { detail: 'from-buttons' })); return syncHomeButtons(userPin) })
+          .then(askNext) // the next one, or the same one again if the day changed meanwhile
+          .catch(() => {
+            setQuestion(null)
+            toast({ title: "That wasn't saved", description: 'Nothing changed. It asks again next time you unlock.', variant: 'destructive' })
+          })
+      }}
+    />
+  )
 }

@@ -40,6 +40,7 @@ import {
 } from '@/lib/touch-base'
 import { todayKey } from '@/lib/survival-check'
 import { getPref, setPref } from '@/lib/prefs'
+import { SURVIVAL_CHANGED } from '@/lib/widget/changed'
 
 /** Per-day dismissal, so declining once doesn't nag for the rest of the day. */
 const DISMISS_PREF = 'chaos-touchbase-dismissed'
@@ -147,6 +148,7 @@ export default function DailyTouchBase() {
     await saveTouchBase(today, { physical, mental, confounders, notes })
     setEntry({ physical, mental, confounders, notes, recordedAt: new Date().toISOString() })
     setOpen(false)
+    window.dispatchEvent(new CustomEvent(SURVIVAL_CHANGED))
   }
 
   // "Not right now" — remembered for TODAY only, and it is not a failure state.

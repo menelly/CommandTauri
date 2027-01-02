@@ -60,6 +60,7 @@ import { ownHistoryLines } from '@/lib/services/lab-table'
 import type { McpWriteNotice } from '@/lib/services/ai-notice-run'
 import { isRecordKind, prepareRecordEdit, prepareRecords, storedUnder, LABS, IMAGING } from '@/lib/services/mcp-records'
 import { MY_VARIANTS_SUBCATEGORY, FAMILY_VARIANTS_SUBCATEGORY, type GeneticVariantEntry } from '@/lib/genetics/variant-types'
+import { isHomeButtonsRow } from '@/lib/widget/mailbox-row'
 
 export interface McpRequest {
   id: number
@@ -98,7 +99,7 @@ function isTombstoned(row: any): boolean {
   // 🔐 The Nightscout token is a key, not a log entry. For an AI helper that row doesn't exist.
   if (row?.subcategory === 'nightscout-settings') return true
   // 🔘 Same for the key to the Android home screen buttons.
-  if (row?.subcategory === 'home-buttons') return true
+  if (isHomeButtonsRow(row?.subcategory)) return true
   return Boolean(row?.metadata?.deleted_at)
 }
 

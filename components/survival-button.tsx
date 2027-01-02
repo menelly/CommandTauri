@@ -40,7 +40,7 @@ import { useToast } from "@/hooks/use-toast"
 import { openExternal } from "@/lib/open-external"
 import { migrateSurvivalFromLocalStorage, loadSurvivalState, recordSurvival, undoSurvival } from "@/lib/survival-check"
 import DailyTouchBase from "@/components/daily-touch-base"
-import { SURVIVAL_CHANGED } from "@/components/home-buttons-sync"
+import { SURVIVAL_CHANGED } from "@/lib/widget/changed"
 
 // Gremlinisms from Cares
 const uncheckedGoblinPhrases = [

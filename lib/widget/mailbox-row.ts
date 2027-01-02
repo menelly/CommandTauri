@@ -5,16 +5,20 @@
  * 🔐 mailbox-row.ts: where the key that opens the taps lives. One row inside the PIN-encrypted
  * profile, and it only exists while the home screen buttons are switched on.
  *
- * One row: date 2000-01-01 · category 'user' · subcategory 'home-buttons'.
- * It never leaves this phone: exports and sync skip it, imports refuse it (migration-helper.ts), and
- * an AI helper can't see it (mcp-bridge.ts). Same arrangement as the Nightscout token.
+ * One row: date 2000-01-01 · category 'user' · subcategory 'home-buttons'. A second one,
+ * 'home-buttons-questions', holds numbers picked on the home screen that are waiting for an answer.
+ * Neither ever leaves this phone: exports and sync skip them, imports refuse them (migration-helper.ts), and
+ * an AI helper can't see them (mcp-bridge.ts). Same arrangement as the Nightscout token.
  *
  * Takes the database as a parameter and imports nothing, because dexie-db.ts itself uses this.
  */
 import type { ChaosCommandCenterDB } from '../database/dexie-db'
 
-export const HOME_BUTTONS_SUBCATEGORY = 'home-buttons'
-const KEY: [string, string, string] = ['2000-01-01', 'user', HOME_BUTTONS_SUBCATEGORY]
+const MAILBOX = 'home-buttons'
+const QUESTIONS = 'home-buttons-questions'
+
+/** Is this one of the rows that only make sense on this phone? Exports, sync, imports and AI access skip them. */
+export const isHomeButtonsRow = (subcategory: unknown): boolean => subcategory === MAILBOX || subcategory === QUESTIONS
 
 export interface MailboxRow {
   /** the mailbox's own random id */
@@ -24,30 +28,40 @@ export interface MailboxRow {
   filed: string[]
 }
 
-const find = (db: ChaosCommandCenterDB) =>
-  db.daily_data.where('[date+category+subcategory]').equals(KEY).first()
+/** Numbers picked on the home screen for a day that already had others. Nothing is replaced until somebody answers. */
+export interface WaitingPick { physical: number; mental: number; at: string }
+export type Questions = Record<string, WaitingPick>
 
-/** null = the buttons are off for this profile. Throws if it's there but can't be read. */
-export async function readMailboxRow(db: ChaosCommandCenterDB): Promise<MailboxRow | null> {
-  const row = await find(db)
-  return row ? (row.content as MailboxRow) : null
-}
+const find = (db: ChaosCommandCenterDB, subcategory: string) =>
+  db.daily_data.where('[date+category+subcategory]').equals(['2000-01-01', 'user', subcategory]).first()
 
-export async function saveMailboxRow(db: ChaosCommandCenterDB, content: MailboxRow): Promise<void> {
+async function save(db: ChaosCommandCenterDB, subcategory: string, content: unknown): Promise<void> {
   const now = new Date().toISOString()
-  const row = await find(db)
+  const row = await find(db, subcategory)
   if (row?.id != null) {
     await db.daily_data.update(row.id, { content, metadata: { ...row.metadata!, updated_at: now } })
   } else {
     await db.daily_data.add({
-      date: KEY[0], category: KEY[1], subcategory: KEY[2], content, tags: [],
+      date: '2000-01-01', category: 'user', subcategory, content, tags: [],
       metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
     })
   }
 }
 
 /** Really gone, not just hidden. */
-export async function forgetMailboxRow(db: ChaosCommandCenterDB): Promise<void> {
-  const row = await find(db)
+async function forget(db: ChaosCommandCenterDB, subcategory: string): Promise<void> {
+  const row = await find(db, subcategory)
   if (row?.id != null) await db.daily_data.delete(row.id)
 }
+
+/** null = the buttons are off for this profile. Throws if it's there but can't be read. */
+export const readMailboxRow = async (db: ChaosCommandCenterDB): Promise<MailboxRow | null> =>
+  ((await find(db, MAILBOX))?.content as MailboxRow | undefined) ?? null
+export const saveMailboxRow = (db: ChaosCommandCenterDB, content: MailboxRow) => save(db, MAILBOX, content)
+export const forgetMailboxRow = (db: ChaosCommandCenterDB) => forget(db, MAILBOX)
+
+export const readQuestions = async (db: ChaosCommandCenterDB): Promise<Questions> =>
+  ((await find(db, QUESTIONS))?.content as Questions | undefined) ?? {}
+/** An empty list leaves no row behind. */
+export const saveQuestions = (db: ChaosCommandCenterDB, questions: Questions): Promise<void> =>
+  Object.keys(questions).length ? save(db, QUESTIONS, questions) : forget(db, QUESTIONS)

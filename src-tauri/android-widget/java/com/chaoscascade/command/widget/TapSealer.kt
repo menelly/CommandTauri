@@ -51,9 +51,14 @@ object TapSealer {
     fun checkLetter(id: String, day: String, atMillis: Long): String =
         """{"v":1,"kind":"check","id":"$id","day":"$day","at":$atMillis}"""
 
-    /** The two numbers, −10 to +10, where 0 is "my usual". */
-    fun numbersLetter(id: String, day: String, atMillis: Long, body: Int, mind: Int): String =
-        """{"v":1,"kind":"numbers","id":"$id","day":"$day","at":$atMillis,"body":$body,"mind":$mind}"""
+    /**
+     * The two numbers, −10 to +10, where 0 is "my usual". `saw` = the day's numbers the buttons were showing
+     * when these were picked, if they were showing any. Without it, the app won't replace an answer by itself.
+     */
+    fun numbersLetter(id: String, day: String, atMillis: Long, body: Int, mind: Int, saw: Pair<Int, Int>? = null): String {
+        val seen = if (saw == null) "" else ""","sawBody":${saw.first},"sawMind":${saw.second}"""
+        return """{"v":1,"kind":"numbers","id":"$id","day":"$day","at":$atMillis,"body":$body,"mind":$mind$seen}"""
+    }
 
     /** Throws if anything at all is off. The caller must then say "not saved". */
     fun seal(publicKeyDer: ByteArray, mailbox: String, letter: String): ByteArray {

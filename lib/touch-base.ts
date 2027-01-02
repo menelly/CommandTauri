@@ -67,6 +67,8 @@ export interface TouchBaseEntry {
   confounders: string[]
   notes?: string
   recordedAt: string
+  /** Only on numbers that came from the home screen buttons. Saving in the app takes it off again. */
+  from?: 'home-screen'
 }
 
 /**
@@ -134,30 +136,39 @@ export async function saveTouchBase(
   }
 }
 
-/**
- * The two numbers, arriving from the home screen buttons, for the day they were picked. Chips and notes
- * already written for that day stay. If the day was rated in the app AFTER these were picked, the
- * app's numbers stay too: the newest answer wins. Throws if it can't save, so the caller keeps its copy.
- */
-export async function fileTouchBaseNumbers(
-  database: ChaosCommandCenterDB,
-  date: string,
-  numbers: { physical: number; mental: number },
-  pickedAt: string,
+/** Two numbers picked on the home screen buttons, and what the person could see there when they picked. */
+export interface HomeScreenPick {
+  physical: number
+  mental: number
+  /** when, as an ISO time */
+  at: string
+  /** the day's numbers the buttons were showing, or null when they weren't showing any */
+  saw: { physical: number; mental: number } | null
+}
+
+const entryFor = async (database: ChaosCommandCenterDB, date: string) =>
+  database.daily_data.where('[date+category+subcategory]').equals([date, TOUCH_BASE_CATEGORY, TOUCH_BASE_SUB]).first()
+const same = (a: { physical: number; mental: number }, b: { physical: number; mental: number }) =>
+  a.physical === b.physical && a.mental === b.mental
+
+/** What a day has now, straight from one person's database. */
+export async function numbersFor(database: ChaosCommandCenterDB, date: string): Promise<TouchBaseEntry | null> {
+  return ((await entryFor(database, date))?.content as TouchBaseEntry | undefined) ?? null
+}
+
+/** Put a pick in the day's record. Chips and notes already written there stay. */
+export async function writeHomeScreenNumbers(
+  database: ChaosCommandCenterDB, date: string, pick: { physical: number; mental: number; at: string },
 ): Promise<void> {
   const now = new Date().toISOString()
-  const existing = await database.daily_data
-    .where('[date+category+subcategory]')
-    .equals([date, TOUCH_BASE_CATEGORY, TOUCH_BASE_SUB])
-    .first()
-  const before = existing?.content as TouchBaseEntry | undefined
-  if (before && Date.parse(before.recordedAt) >= Date.parse(pickedAt)) return
+  const existing = await entryFor(database, date)
   const content: TouchBaseEntry = {
     confounders: [],
-    ...before,
-    physical: clamp(numbers.physical),
-    mental: clamp(numbers.mental),
-    recordedAt: pickedAt,
+    ...(existing?.content as TouchBaseEntry | undefined),
+    physical: clamp(pick.physical),
+    mental: clamp(pick.mental),
+    recordedAt: pick.at,
+    from: 'home-screen',
   }
   if (existing) {
     await database.daily_data.update(existing.id!, { content, metadata: { ...existing.metadata!, updated_at: now } })
@@ -167,6 +178,25 @@ export async function fileTouchBaseNumbers(
       metadata: { created_at: now, updated_at: now, user_id: 'default-user', version: 1 },
     })
   }
+}
+
+/**
+ * ── 🤝 A REAL ANSWER IS NEVER REPLACED BY ONE PICKED WITHOUT SEEING IT ──────
+ * The buttons often can't know what's already in the app, so "0, 0" tapped out there may just mean
+ * "nobody told me you'd answered". So a pick is filed by itself only when that can't lose anything:
+ * the day was empty, the numbers are the same, the last ones came from the buttons too (then the
+ * newest counts), or the person was shown the old ones first. Anything else is a 'clash': nothing
+ * changes, and the app asks which should stay.
+ */
+export async function fileHomeScreenNumbers(
+  database: ChaosCommandCenterDB, date: string, pick: HomeScreenPick,
+): Promise<'saved' | 'same' | 'older' | 'clash'> {
+  const before = await numbersFor(database, date)
+  if (before?.from === 'home-screen' && Date.parse(before.recordedAt) >= Date.parse(pick.at)) return 'older'
+  if (before && same(before, pick)) return 'same'
+  if (before && before.from !== 'home-screen' && !(pick.saw && same(pick.saw, before))) return 'clash'
+  await writeHomeScreenNumbers(database, date, pick)
+  return 'saved'
 }
 
 /** Today's entry, or null if there isn't one. */

@@ -20,11 +20,13 @@ import { getDB, type ChaosCommandCenterDB } from '../database/dexie-db'
 import { getNamespaceId, hasSessionKey, isDemoSession } from '../database/session-crypto'
 import { shouldPersist } from '../pwa-mode'
 import {
-  addCheckIfMissing, loadSurvivalState, migrateSurvivalFromLocalStorage, mirrorSurvival, survivalMigrationDone,
+  addCheckIfMissing, loadSurvivalState, migrateSurvivalFromLocalStorage, mirrorSurvival, survivalMigrationDone, todayKey,
 } from '../survival-check'
-import { fileTouchBaseNumbers } from '../touch-base'
+import { fileHomeScreenNumbers, numbersFor, writeHomeScreenNumbers } from '../touch-base'
 import { homeButtons, type ButtonSettings, type ButtonSize, type ButtonStatus, type ButtonStyle } from './bridge'
-import { forgetMailboxRow, readMailboxRow, saveMailboxRow, type MailboxRow } from './mailbox-row'
+import {
+  forgetMailboxRow, readMailboxRow, readQuestions, saveMailboxRow, saveQuestions, type MailboxRow, type WaitingPick,
+} from './mailbox-row'
 import { removeLeftoverMailboxes } from './leftovers'
 import { loadPrivateKey, newMailboxId, newMailboxKeys, openTap, type Tap } from './tap-envelope'
 
@@ -38,6 +40,7 @@ export function settingsOf(status: ButtonStatus | null, colours: Record<string, 
   return {
     look: status?.look === 'unicorn' ? 'unicorn' : 'plain',
     show: status?.show === true,
+    numbers: status?.show === true && status.numbers === true, // never assumed: older choices didn't include them
     clear: status?.clear ?? 0,
     style: STYLES.find(s => s === status?.style) ?? 'theme',
     colours,
@@ -112,19 +115,92 @@ export async function fileTap(db: ChaosCommandCenterDB, tap: Tap): Promise<'file
     if (row.filed.includes(tap.id)) return 'already' as const
     const at = new Date(tap.at).toISOString()
     if (tap.kind === 'check') await addCheckIfMissing(db, tap.day, at)
-    else await fileTouchBaseNumbers(db, tap.day, { physical: tap.body, mental: tap.mind }, at)
+    else await fileNumbers(db, tap.day, {
+      physical: tap.body, mental: tap.mind, at,
+      saw: tap.saw && { physical: tap.saw.body, mental: tap.saw.mind },
+    })
     const filed: MailboxRow = { ...row, filed: [...row.filed, tap.id] }
     await saveMailboxRow(db, filed)
     return 'filed' as const
   })
 }
 
+/** One pick of numbers: filed if that can't lose anything, otherwise kept as a question. The newest pick for a day counts. */
+async function fileNumbers(db: ChaosCommandCenterDB, day: string, pick: Parameters<typeof fileHomeScreenNumbers>[2]): Promise<void> {
+  const questions = await readQuestions(db)
+  const waiting = questions[day]
+  if (waiting && Date.parse(waiting.at) >= Date.parse(pick.at)) return
+  const outcome = await fileHomeScreenNumbers(db, day, pick)
+  if (outcome === 'older') return
+  if (outcome === 'clash') questions[day] = { physical: pick.physical, mental: pick.mental, at: pick.at }
+  else if (waiting) delete questions[day]
+  else return
+  await saveQuestions(db, questions)
+}
+
+// ── "which should stay?" ────────────────────────────────────────────────────
+
+export interface NumbersQuestion {
+  day: string
+  /** picked on the home screen */
+  home: WaitingPick
+  /** already in the app */
+  app: { physical: number; mental: number }
+}
+
+/** Every clash nobody has answered yet, oldest day first. Ones that solved themselves are put away. */
+export async function openNumbersQuestions(): Promise<NumbersQuestion[]> {
+  const db = getDB()
+  return db.transaction('rw', db.daily_data, async () => {
+    const questions = await readQuestions(db)
+    const open: NumbersQuestion[] = []
+    let solved = false
+    for (const day of Object.keys(questions).sort()) {
+      const home = questions[day]
+      const now = await numbersFor(db, day)
+      if (now && (now.physical !== home.physical || now.mental !== home.mental)) {
+        open.push({ day, home, app: { physical: now.physical, mental: now.mental } })
+        continue
+      }
+      if (!now) await writeHomeScreenNumbers(db, day, home) // the other answer is gone: nothing left to clash with
+      delete questions[day]
+      solved = true
+    }
+    if (solved) await saveQuestions(db, questions)
+    return open
+  })
+}
+
+/**
+ * The person chose. false = the day's numbers changed while the question was on the screen, so nothing
+ * was done: ask again with what's true now.
+ */
+export async function answerNumbersQuestion(question: NumbersQuestion, keep: 'home' | 'app'): Promise<boolean> {
+  const db = getDB()
+  return db.transaction('rw', db.daily_data, async () => {
+    const questions = await readQuestions(db)
+    const home = questions[question.day]
+    const now = await numbersFor(db, question.day)
+    if (!home || home.at !== question.home.at) return false
+    if (!now || now.physical !== question.app.physical || now.mental !== question.app.mental) return false
+    if (keep === 'home') await writeHomeScreenNumbers(db, question.day, home)
+    delete questions[question.day]
+    await saveQuestions(db, questions)
+    return true
+  })
+}
+
 export interface SyncResult { on: boolean; filed: number; unreadable: number }
 
 let running: Promise<SyncResult> | null = null
-/** File waiting taps and refresh the readable copy (if there is one). One at a time. */
+let next: Promise<SyncResult> | null = null
+/**
+ * File waiting taps and refresh the readable copy (if there is one). One at a time. Asked while one is
+ * running, it goes once more afterwards, so something saved a moment ago is never left out.
+ */
 export function syncHomeButtons(pin: string | null): Promise<SyncResult> {
-  return running ??= sync(pin).finally(() => { running = null })
+  if (!running) return running = sync(pin).finally(() => { running = null })
+  return next ??= running.catch(() => {}).then(() => { next = null; return syncHomeButtons(pin) })
 }
 
 async function sync(pin: string | null): Promise<SyncResult> {
@@ -151,10 +227,14 @@ async function sync(pin: string | null): Promise<SyncResult> {
       const done: string[] = []
       const unreadable: string[] = []
       try {
+        const taps: Array<{ name: string; tap: Tap }> = []
         for (const { name, envelope } of batch) {
           const tap = await openTap(envelope, row.box, key)
+          if (tap) taps.push({ name, tap }); else unreadable.push(name)
+        }
+        taps.sort((a, b) => a.tap.at - b.tap.at) // in the order they were tapped
+        for (const { name, tap } of taps) {
           if (getNamespaceId() !== ns) throw new Error('Somebody else unlocked. Stopping.')
-          if (!tap) { unreadable.push(name); continue }
           if ((await fileTap(db, tap)) === 'filed') result.filed++
           done.push(name)
         }
@@ -167,9 +247,14 @@ async function sync(pin: string | null): Promise<SyncResult> {
   }
 
   const state = await loadSurvivalState(pin)
+  const day = todayKey()
+  const today = status.show && status.numbers ? await numbersFor(db, day) : null
   if (getNamespaceId() !== ns) return result
   if (result.filed) mirrorSurvival(pin, state)
-  if (status.show) await phone.show(row.box, state.count, state.lastCheckedDate)
+  if (status.show) await phone.show(row.box, {
+    count: state.count, day: state.checkedToday ? day : state.lastCheckedDate, // today's tick, even if a wrong clock once left a later day
+    numbers: today && { day, body: today.physical, mind: today.mental },
+  })
   return result
 }
 

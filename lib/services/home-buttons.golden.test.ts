@@ -59,8 +59,10 @@ import { closeDB, deleteProfile, getDB, initializeDatabase } from '../database/d
 import { exportAllData, importData } from '../database/migration-helper'
 import { loadSurvivalState, recordSurvival, todayKey, undoSurvival } from '../survival-check'
 import { loadTouchBase, saveTouchBase } from '../touch-base'
-import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge } from '../widget/bridge'
-import { changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons } from '../widget/home-buttons'
+import { usePretendPhone, type ButtonSettings, type HomeButtonsBridge, type ShownCopy } from '../widget/bridge'
+import {
+  answerNumbersQuestion, changeHomeButtons, fileTap, hideShownCount, homeButtonsNow, openNumbersQuestions, settingsOf, homeButtonsPossible, syncHomeButtons, turnOffHomeButtons, turnOnHomeButtons,
+} from '../widget/home-buttons'
 import { readMailboxRow } from '../widget/mailbox-row'
 import { ENVELOPE_BYTES, loadPrivateKey, newMailboxId, newMailboxKeys, openTap } from '../widget/tap-envelope'
 import { contrast, LAVENDER_SKY, readableOr } from '../widget/button-colours'
@@ -76,7 +78,7 @@ function check(name: string, got: unknown, want: unknown = true) {
 }
 
 // ── the pretend phone ─────────────────────────────────────────────────────────
-interface Box { key: string; settings: ButtonSettings; taps: Map<string, string>; bad: Map<string, string>; shown: null | { count: number; day: string } }
+interface Box { key: string; settings: ButtonSettings; taps: Map<string, string>; bad: Map<string, string>; shown: null | ShownCopy }
 class PretendPhone implements HomeButtonsBridge {
   boxes = new Map<string, Box>()
   calls: string[] = []
@@ -86,11 +88,11 @@ class PretendPhone implements HomeButtonsBridge {
   async status(box: string) {
     this.go('status')
     const b = this.boxes.get(box)
-    return b ? { exists: true, show: b.settings.show, look: b.settings.look, clear: b.settings.clear, style: b.settings.style, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
+    return b ? { exists: true, show: b.settings.show, numbers: b.settings.numbers, look: b.settings.look, clear: b.settings.clear, style: b.settings.style, placed: 1, waiting: b.taps.size, unreadable: b.bad.size } : { exists: false }
   }
   async setup(box: string, key: string, settings: ButtonSettings) { this.go('setup'); this.boxes.set(box, { key, settings, taps: new Map(), bad: new Map(), shown: null }) }
   async configure(box: string, settings: ButtonSettings) { this.go('configure'); const b = this.boxes.get(box)!; b.settings = settings; if (!settings.show) b.shown = null }
-  async show(box: string, count: number, day: string) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { count, day } }
+  async show(box: string, copy: ShownCopy) { this.go('show'); const b = this.boxes.get(box)!; if (b.settings.show) b.shown = { ...copy, numbers: b.settings.numbers ? copy.numbers : null } }
   async hide() { this.go('hide'); for (const b of this.boxes.values()) b.shown = null }
   async take(box: string) { this.go('take'); return [...this.boxes.get(box)!.taps].slice(0, 50).map(([name, envelope]) => ({ name, envelope })) }
   async settle(box: string, filed: string[], unreadable: string[]) {
@@ -116,7 +118,11 @@ async function seal(publicKey: string, box: string, letter: object): Promise<str
 }
 const hex = (n: number) => nodeCrypto.randomBytes(n).toString('hex')
 const checkOn = (day: string, at = `${day}T18:00:00Z`) => ({ v: 1, kind: 'check', id: hex(16), day, at: Date.parse(at) })
-const numbersOn = (day: string, body: number, mind: number, at = `${day}T18:01:00Z`) => ({ v: 1, kind: 'numbers', id: hex(16), day, at: Date.parse(at), body, mind })
+const numbersOn = (day: string, body: number, mind: number, at = `${day}T18:01:00Z`, saw?: [number, number]) =>
+  ({ v: 1, kind: 'numbers', id: hex(16), day, at: Date.parse(at), body, mind, ...(saw ? { sawBody: saw[0], sawMind: saw[1] } : {}) })
+/** the day's two numbers, and whether anything is being asked */
+const pair = async (day: string) => { const e = await loadTouchBase(day); return e && [e.physical, e.mental] }
+const asked = async () => (await openNumbersQuestions()).map(q => [q.day, q.home.physical, q.home.mental, q.app.physical, q.app.mental])
 
 let phone = new PretendPhone()
 async function tap(letter: object, which = phone.only()) {
@@ -124,7 +130,7 @@ async function tap(letter: object, which = phone.only()) {
   which[1].taps.set(`${hex(16)}.tap`, envelope)
   return envelope
 }
-const SETTINGS: ButtonSettings = { look: 'plain', show: false, clear: 0, style: 'theme', colours: {} }
+const SETTINGS: ButtonSettings = { look: 'plain', show: false, numbers: false, clear: 0, style: 'theme', colours: {} }
 const PIN = 'zq-alex-1', OTHER = 'zq-sam-2'
 async function unlock(pin: string) { await deriveSession(pin); await initializeDatabase() }
 function lock() { closeDB(); clearSessionKey(); clearNamespacePointer() }
@@ -246,15 +252,81 @@ async function main() {
   let e = (await loadTouchBase('2026-03-01'))!
   check('saved for the day they were picked', [e.physical, e.mental, e.confounders], [-3, 10, []])
   check("numbers alone don't check the day", await checks(), [])
-  await saveTouchBase('2026-03-02', { physical: 1, mental: 1, confounders: ['travel'], notes: 'made-up note' })
-  await tap(numbersOn('2026-03-02', 5, 5, '2026-03-02T18:00:00Z'))
+
+  say('\n7b. Numbers in the app, then numbers on the buttons, the same day')
+  const SOON = '2099-01-01T00:00:00Z', SOONER = '2098-01-01T00:00:00Z'
+  await saveTouchBase('2026-03-02', { physical: -3, mental: 1, confounders: ['travel'], notes: 'made-up note' })
+  await tap(numbersOn('2026-03-02', 0, 0, SOON)) // showing off: the buttons said nothing, so 0, 0 was where they started
   await syncHomeButtons(PIN)
-  e = (await loadTouchBase('2026-03-02'))!
-  check('rated in the app later: the app wins', [e.physical, e.mental], [1, 1])
-  await tap(numbersOn('2026-03-02', 5, -5, '2099-01-01T00:00:00Z'))
+  check("the app's numbers stay", await pair('2026-03-02'), [-3, 1])
+  check('and it asks which should stay', await asked(), [['2026-03-02', 0, 0, -3, 1]])
+  check('the tap itself is done with', phone.only()[1].taps.size, 0)
+  lock(); await unlock(PIN); await syncHomeButtons(PIN)
+  check("closed without an answer: it's still there at the next unlock", (await asked()).length, 1)
+  const file7 = await exportAllData(PIN)
+  check('a question never leaves the phone', [file7.includes('home-buttons'), file7.includes('made-up note')], [false, true])
+  const [q7] = await openNumbersQuestions()
+  check('"already in the app" keeps them', [await answerNumbersQuestion(q7, 'app'), await pair('2026-03-02'), await asked()], [true, [-3, 1], []])
+  await tap(numbersOn('2026-03-02', 2, 0, SOON))
   await syncHomeButtons(PIN)
+  const [q8] = await openNumbersQuestions()
+  await saveTouchBase('2026-03-02', { physical: 4, mental: 4, confounders: ['travel'], notes: 'made-up note' })
+  check('changed in the app while the question was up: nothing happens', [await answerNumbersQuestion(q8, 'home'), await pair('2026-03-02')], [false, [4, 4]])
+  check('and it asks again with what is true now', await asked(), [['2026-03-02', 2, 0, 4, 4]])
+  check('"from your home screen" takes those', [await answerNumbersQuestion((await openNumbersQuestions())[0], 'home'), await pair('2026-03-02'), await asked()], [true, [2, 0], []])
   e = (await loadTouchBase('2026-03-02'))!
-  check('picked after that: new numbers, and the chips and note stay', [e.physical, e.mental, e.confounders, e.notes], [5, -5, ['travel'], 'made-up note'])
+  check('and the chips and the note are still there', [e.confounders, e.notes], [['travel'], 'made-up note'])
+
+  say('\n7c. When there is nothing to ask')
+  await saveTouchBase('2026-03-03', { physical: 1, mental: 2, confounders: [] })
+  await tap(numbersOn('2026-03-03', 1, 2, SOON))
+  await syncHomeButtons(PIN)
+  check('the same pair: no question is even written down', (await getDB().daily_data.toArray()).filter(x => x.subcategory === 'home-buttons-questions').length, 0)
+  check('the same pair: done, no question', [await pair('2026-03-03'), await asked()], [[1, 2], []])
+  await tap(numbersOn('2026-03-03', 5, -5, SOON, [1, 2]))
+  await syncHomeButtons(PIN)
+  check('they were shown 1, 2 and changed it: replaced, no question', [await pair('2026-03-03'), await asked()], [[5, -5], []])
+  await saveTouchBase('2026-03-04', { physical: 7, mental: 7, confounders: [] })
+  await saveTouchBase('2026-03-07', { physical: -3, mental: 1, confounders: [] })
+  await tap(numbersOn('2026-03-07', 2, 2, SOONER, [-3, 1]))
+  await tap(numbersOn('2026-03-07', 3, 3, SOON, [2, 2]))
+  await tap(numbersOn('2026-03-07', 4, 4, '2099-02-01T00:00:00Z', [3, 3]))
+  await syncHomeButtons(PIN)
+  check('changed three times in a row, each time seeing the last: the last one, no question', [await pair('2026-03-07'), await asked()], [[4, 4], []])
+  await tap(numbersOn('2026-03-04', 5, -5, SOON, [1, 2]))
+  await syncHomeButtons(PIN)
+  check('they were shown something older than what is there: it asks', [await pair('2026-03-04'), await asked()], [[7, 7], [['2026-03-04', 5, -5, 7, 7]]])
+  await saveTouchBase('2026-03-04', { physical: 5, mental: -5, confounders: [] })
+  check('the two agree by now: the question puts itself away', await asked(), [])
+
+  say('\n7d. Several picks for one day')
+  await tap(numbersOn('2026-03-05', 1, 1, '2026-03-05T10:00:00Z'))
+  await tap(numbersOn('2026-03-05', 3, 3, '2026-03-05T12:00:00Z'))
+  await tap(numbersOn('2026-03-05', 2, 2, '2026-03-05T11:00:00Z'))
+  await syncHomeButtons(PIN)
+  check('nothing in the app: the newest counts, no question', [await pair('2026-03-05'), await asked()], [[3, 3], []])
+  await tap(numbersOn('2026-03-05', 4, 4, '2026-03-05T13:00:00Z'))
+  await syncHomeButtons(PIN)
+  await tap(numbersOn('2026-03-05', 9, 9, '2026-03-05T09:00:00Z'))
+  await syncHomeButtons(PIN)
+  check('changing your own earlier pick is fine, an older one coming late is not', [await pair('2026-03-05'), await asked()], [[4, 4], []])
+  await saveTouchBase('2026-03-06', { physical: -1, mental: -1, confounders: [] })
+  await tap(numbersOn('2026-03-06', 1, 1, SOONER))
+  await tap(numbersOn('2026-03-06', 2, 2, SOON))
+  await syncHomeButtons(PIN)
+  check('with numbers in the app: one question, about the newest', [await pair('2026-03-06'), await asked()], [[-1, -1], [['2026-03-06', 2, 2, -1, -1]]])
+  await tap(numbersOn('2026-03-06', 1, 1, SOONER))
+  await syncHomeButtons(PIN)
+  check("an older pick doesn't take its place", await asked(), [['2026-03-06', 2, 2, -1, -1]])
+  await saveTouchBase('2026-03-05', { physical: 0, mental: 0, confounders: [] })
+  await tap(numbersOn('2026-03-05', 8, 8, '2026-03-05T14:00:00Z'))
+  await syncHomeButtons(PIN)
+  check("once it's been changed in the app it's the app's answer, and it asks again", [await pair('2026-03-05'), (await asked()).length], [[0, 0], 2])
+  await turnOffHomeButtons(PIN)
+  check('switching the buttons off does not lose an open question', (await asked()).length, 2)
+  for (const q of await openNumbersQuestions()) await answerNumbersQuestion(q, 'app')
+  check('all answered: no trace left', (await getDB().daily_data.toArray()).filter(x => String(x.subcategory).startsWith('home-buttons')).length, 0)
+  await turnOnHomeButtons(SETTINGS)
 
   say('\n8. Days, midnight and travel')
   await tap(checkOn('2026-12-31', '2027-01-01T06:59:59Z')) // 11:59 pm in Denver
@@ -323,7 +395,41 @@ async function main() {
   check('off: the phone was never told a number', [box9.shown, phone.calls.includes('show')], [null, false])
   await changeHomeButtons(PIN, { ...SETTINGS, show: true })
   const now12 = await loadSurvivalState(PIN)
-  check('on: it gets the real count', box9.shown, { count: now12.count, day: now12.lastCheckedDate })
+  check('on: it gets the real count', box9.shown, { count: now12.count, day: now12.checkedToday ? todayKey() : now12.lastCheckedDate, numbers: null })
+  const day12 = todayKey()
+  await saveTouchBase(day12, { physical: -3, mental: 1, confounders: [] })
+  const told: ShownCopy[] = [], show12 = phone.show.bind(phone)
+  phone.show = async (b, copy) => { told.push(copy); return show12(b, copy) }
+  await syncHomeButtons(PIN)
+  check("switched on before the wording named the numbers: the phone isn't even told them", told.map(t => t.numbers), [null])
+  await changeHomeButtons(PIN, { ...SETTINGS, show: true, numbers: true })
+  check('said yes to the new wording: today\'s numbers are there', box9.shown!.numbers, { day: day12, body: -3, mind: 1 })
+  await tap({ ...numbersOn(day12, 2, 0, undefined, [-3, 1]), at: Date.now() + 1000 }, [b9, box9])
+  await syncHomeButtons(PIN)
+  check('changed out there after seeing them: replaced, and shown', [await pair(day12), box9.shown!.numbers, await asked()], [[2, 0], { day: day12, body: 2, mind: 0 }, []])
+  // Held still at the last moment, when it has already read the old numbers:
+  const told12 = phone.show
+  let letGo = () => {}, reached = () => {}
+  const atShow = new Promise<void>(go => { reached = go }), gate = new Promise<void>(go => { letGo = go })
+  phone.show = async (b, copy) => { reached(); await gate; return told12(b, copy) }
+  const first12 = syncHomeButtons(PIN)
+  await atShow
+  await saveTouchBase(day12, { physical: 6, mental: 6, confounders: [] }) // something new is saved in the app
+  const second12 = syncHomeButtons(PIN)
+  letGo()
+  await Promise.all([first12, second12])
+  phone.show = told12
+  check('a change in the app is on the phone right after', box9.shown!.numbers, { day: day12, body: 6, mind: 6 })
+  await undoSurvival(PIN)
+  await syncHomeButtons(PIN)
+  const un12 = box9.shown!.day
+  await recordSurvival(PIN)
+  await syncHomeButtons(PIN)
+  check('so is a check-in made in the app', [un12 === day12, box9.shown!.day], [false, day12])
+  await getDB().daily_data.where('[date+category+subcategory]').equals([day12, 'touch-base', 'daily']).delete()
+  await syncHomeButtons(PIN)
+  check('numbers taken out again in the app are gone from the phone', box9.shown!.numbers, null)
+  phone.show = show12
   await changeHomeButtons(PIN, { ...SETTINGS, show: false })
   check('off again: erased', box9.shown, null)
 
@@ -339,15 +445,15 @@ async function main() {
   await unlock(PIN)
   await syncHomeButtons(PIN)
   const back = await loadSurvivalState(PIN)
-  check('the next unlock brings it back, up to date', box9.shown, { count: back.count, day: back.lastCheckedDate })
+  check('the next unlock brings it back, up to date', box9.shown, { count: back.count, day: back.checkedToday ? todayKey() : back.lastCheckedDate, numbers: null })
   const realShow = phone.show.bind(phone)
   let goingOut: Promise<void> | null = null
-  phone.show = async (b, c, d) => { lock(); goingOut ??= hideShownCount(); await new Promise(r => setTimeout(r, 20)); return realShow(b, c, d) } // logged out at the worst moment
+  phone.show = async (b, c) => { lock(); goingOut ??= hideShownCount(); await new Promise(r => setTimeout(r, 20)); return realShow(b, c) } // logged out at the worst moment
   await syncHomeButtons(PIN)
   await goingOut
   phone.show = realShow
   check('logging out halfway through a catch-up still ends up hidden', box9.shown, null)
-  box9.shown = { count: 1, day: '2026-06-20' }
+  box9.shown = { count: 1, day: '2026-06-20', numbers: null }
   const realHide = phone.hide.bind(phone)
   let failedOnce = false
   phone.hide = async () => { if (!failedOnce) { failedOnce = true; throw new Error('pretend trouble') } return realHide() }
@@ -416,7 +522,8 @@ async function main() {
   check('the sample was made by the TapSealer.kt that is here now (if not: node scripts/widget-crosscheck.mjs)', nodeCrypto.createHash('sha256').update(source).digest('hex'), fx.sealedBy)
   const kotlinKey = await loadPrivateKey(fx.madeUpOpeningKey)
   check('a check-in opens', await openTap(fx.check, fx.box, kotlinKey), { kind: 'check', id: 'a'.repeat(32), day: '2026-03-01', at: 1772400000000 })
-  check('the numbers open', await openTap(fx.numbers, fx.box, kotlinKey), { kind: 'numbers', id: 'b'.repeat(32), day: '2026-03-01', at: 1772400001000, body: -10, mind: 7 })
+  check('the numbers open', await openTap(fx.numbers, fx.box, kotlinKey), { kind: 'numbers', id: 'b'.repeat(32), day: '2026-03-01', at: 1772400001000, body: -10, mind: 7, saw: null })
+  check('a changed answer opens, with what was shown', await openTap(fx.change, fx.box, kotlinKey), { kind: 'numbers', id: 'c'.repeat(32), day: '2026-03-01', at: 1772400002000, body: 10, mind: -10, saw: { body: -10, mind: 7 } })
   check('not for another mailbox', await openTap(fx.check, newMailboxId(), kotlinKey), null)
 
   say('\n17. Colours')
@@ -438,7 +545,8 @@ async function main() {
     check(`${name}: the border stands out from the card`, at('line', 'back') >= 3)
   }
   check('nothing chosen yet means: plain, hidden, solid, own theme', settingsOf(null, {}), SETTINGS)
-  check('a choice is kept', settingsOf({ exists: true, style: 'taupe-auto', look: 'unicorn', show: true, clear: 50 }, {}), { look: 'unicorn', show: true, clear: 50, style: 'taupe-auto', colours: {} })
+  check('a choice is kept', settingsOf({ exists: true, style: 'taupe-auto', look: 'unicorn', show: true, clear: 50 }, {}), { look: 'unicorn', show: true, numbers: false, clear: 50, style: 'taupe-auto', colours: {} })
+  check('numbers only ever show when showing is on', [settingsOf({ exists: true, show: false, numbers: true }, {}).numbers, settingsOf({ exists: true, show: true, numbers: true }, {}).numbers], [false, true])
   check('a style nobody knows means: own theme', settingsOf({ exists: true, style: 'sparkles' }, {}).style, 'theme')
 
   say('\n18. Nothing personal in the log')

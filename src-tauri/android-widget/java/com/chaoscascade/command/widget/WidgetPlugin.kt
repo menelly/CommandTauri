@@ -65,7 +65,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         if (!boxes.exists(box)) JSObject().put("exists", false)
         else {
             val s = boxes.settings(box)
-            JSObject().put("exists", true).put("show", s.optBoolean("show", false)).put("look", s.optString("look", "plain"))
+            JSObject().put("exists", true).put("show", s.optBoolean("show", false)).put("numbers", s.optBoolean("numbers", false)).put("look", s.optString("look", "plain"))
                 .put("clear", s.optInt("clear", 0)).put("style", s.optString("style", "theme"))
                 .put("placed", HomeButtons.placed(activity, box)).put("waiting", boxes.waiting(box).size)
                 .put("unreadable", boxes.unreadable(box))
@@ -84,6 +84,7 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun settings(a: JSONObject): JSONObject = JSONObject().put("v", 1)
         .put("show", a.optBoolean("show", false))
+        .put("numbers", a.optBoolean("show", false) && a.optBoolean("numbers", false))
         .put("look", if (a.optString("look") == "unicorn") "unicorn" else "plain")
         .put("style", a.optString("style").takeIf { it in Taupe.STYLES } ?: "theme")
         .put("clear", a.optInt("clear", 0).coerceIn(0, 100))
@@ -105,7 +106,8 @@ class WidgetPlugin(private val activity: Activity) : Plugin(activity) {
         val box = box(invoke)
         require(boxes.exists(box))
         val a = invoke.getArgs()
-        boxes.saveShown(box, a.getInt("count"), a.optString("day", ""))
+        val n = a.optJSONObject("numbers")?.takeIf { it.optString("day") == Mailboxes.today() }
+        boxes.saveShown(box, a.getInt("count"), a.optString("day", ""), n?.let { Mailboxes.Numbers(it.getInt("body"), it.getInt("mind")) })
         HomeButtons.drawAll(activity)
         null
     }

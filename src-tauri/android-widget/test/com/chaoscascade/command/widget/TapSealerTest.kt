@@ -27,11 +27,14 @@ class TapSealerTest {
         val key = File(dir, "key").readBytes()
         val check = TapSealer.seal(key, box, TapSealer.checkLetter("a".repeat(32), "2026-03-01", 1772400000000))
         val numbers = TapSealer.seal(key, box, TapSealer.numbersLetter("b".repeat(32), "2026-03-01", 1772400001000, -10, 7))
+        val change = TapSealer.seal(key, box, TapSealer.numbersLetter("c".repeat(32), "2026-03-01", 1772400002000, 10, -10, Pair(-10, 7)))
+        assertEquals("nor can you tell a changed answer from a first one", check.size, change.size)
         assertEquals("a tap with numbers is the same size as one without", check.size, numbers.size)
         assertNotEquals("the same tap never looks the same twice", check.toList(),
             TapSealer.seal(key, box, TapSealer.checkLetter("a".repeat(32), "2026-03-01", 1772400000000)).toList())
         File(dir, "check.tap").writeBytes(check)
         File(dir, "numbers.tap").writeBytes(numbers)
+        File(dir, "change.tap").writeBytes(change)
     }
 
     @Test fun theDayIsThePersonsOwn() {
